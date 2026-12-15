@@ -124,7 +124,7 @@
   if(scope&&!roots.includes(scope))scope='';
   setText($('orgHeading'),isTemp()?'临时区分类':'仓库与目录');
   const aiCount=groups.filter(g=>g.ai).length;
-  setText($('orgPhase'),inventory.scanning?'扫描中…':inventory.analyzing?'分析中…':countOf(groups,'组'));
+  setText($('orgPhase'),inventory.scanning?'扫描中…':countOf(groups,'组'));
   render('orgRoot','<option value="">全部来源'+(isTemp()?' · /tmp 与 $TMPDIR':'')+'</option>'+
    roots.map(path=>'<option value="'+esc(path)+'">'+esc(short(path))+'</option>').join(''));
   $('orgRoot').value=scope;
@@ -167,8 +167,7 @@
 
  function lead(g){
   const title=g.title||'未命名分组';
-  const source=g.ai?(g.provider==='qwen'?'本机 Qwen':modelNames[g.provider]||'AI')+
-   (g.method==='ranked'?' · AI 判断':g.method==='extractive'?' · AI 摘选':' · AI 摘要'):'本机规则';
+  const source=g.ai?providers.label(g.provider)+' · AI 摘要':'基础规则';
   const hint=isTemp()?(g.empty===g.count?'空目录只计数量，移走前确认没有程序依赖该路径。':
    g.manual?'需单独确认的目录可能包含工作成果，移除前请核实全部内容。':g.eligible?'先检查可批选项，确认相关任务已经结束。':'此组只供查看，先核对保护原因。'):
    g.artifacts?'优先核对构建产物，保留有改动的工作副本。':
@@ -179,10 +178,10 @@
   const evidence=isTemp()?['空目录 '+number(g.empty)+' 个',g.manual?'单独确认 '+number(g.manual)+' 项 · 独占 '+size(g.manualBytes):''].filter(Boolean):
    ['有改动 '+number(g.dirty)+' 棵','含忽略项 '+number(g.ignored)+' 棵','可核对产物 '+number(g.artifacts)+' 棵'+(g.artifacts?' · '+size(g.artifactBytes):'')];
   const origin=isTemp()&&sourceOf(g)!==g.subtitle&&g.subtitle?sourceOf(g)+' · '+g.subtitle:sourceOf(g);
-  return '<div class="org-title org-flex">'+ico(isTemp()?'folder':'git')+'<h2 title="'+esc(title)+'">'+esc(title)+'</h2><span title="'+esc(origin)+'">'+esc(short(origin))+'</span></div>'+
+  return '<div class="org-title org-flex">'+ico(isTemp()?'folder':'git')+'<h2 title="'+esc(title)+'">'+esc(title)+'</h2><span title="'+esc(origin)+'">'+esc(short(origin))+'</span><button id="orgInsight" class="mini org-analyze" title="仅发送通用用途和空间区间">'+ico('spark')+(g.ai?'重新分析':'分析本组')+'</button></div>'+
    '<div class="org-stats">'+stats.map(([k,v])=>'<div><span>'+k+'</span><b>'+v+'</b></div>').join('')+'</div>'+
    '<div class="org-inference '+(g.ai?'model':'')+'"><div class="org-flex">'+ico(g.ai?'spark':'info')+'<strong>'+esc(source)+'</strong><span class="spacer"></span><span>'+evidence.join('　')+'</span></div>'+
-   '<p>'+esc(g.ai||hint)+'</p>'+
+   '<p>'+esc(g.ai||g.hint||hint)+'</p>'+
    (g.reason&&g.ai!==g.reason?'<small>本机依据　'+esc(g.reason)+'</small>':'')+'</div>'
  }
 
@@ -368,10 +367,10 @@
   return group.area==='temp'?apiPost('/reveal',{id:group.id,ids:[it.id]}):api('/api/reveal',{path:it.path})
  }
  function localAnalysis(report){
-  const ranked=report.provider==='qwen'&&report.method==='ranked'&&report.ai;
+  const ranked=validAI(report);
   return '<div class="ai org-report"><div class="aihead">'+ico(ranked?'spark':'info')+
-   (ranked?'本机 Qwen · AI 判断':'本机规则')+'</div><p>'+esc(report.ai||report.reason||'用途暂时无法确认。')+
-   '</p><p class="reportNote">仅在本机分析，不向云端发送目录信息。</p></div>'
+   (ranked?esc(providers.label(report.provider))+' · AI 摘要':'基础规则')+'</div><p>'+esc(report.ai||report.reason||'用途暂时无法确认。')+
+   '</p><p class="reportNote">'+(ranked?'仅发送通用用途和空间区间。':'未使用模型结果。')+'</p></div>'
  }
  function inspect(it,group,report=null){
   const source=group.area==='temp'?'临时项':'代码目录';
@@ -391,15 +390,17 @@
    '<p>'+esc(report?.reason||it.reason||'未能确认本项是否可恢复，暂时保留。')+'</p>'+
    (warning?'<p class="confirmtext">'+esc(warning)+'</p>':'')+
    '<h3>'+esc(group.title)+' · '+esc(short(sourceOf(group)))+'</h3><p>'+esc(group.reason)+'</p>'+
-   (!report&&group.ai?'<div class="ai"><div class="aihead">'+ico('spark')+' 分组判断 · '+esc(modelNames[group.provider]||'AI')+'</div><p>'+esc(group.ai)+'</p></div>':''),buttons);
+   (!report&&group.ai?'<div class="ai"><div class="aihead">'+ico('spark')+' 分组判断 · '+esc(providers.label(group.provider))+'</div><p>'+esc(group.ai)+'</p></div>':''),buttons);
   if(report||manual(it))modal.classList.add('wide');
   if(!isTemp())return;
   const analyze=$('orgAnalyze');
   analyze.onclick=async()=>{
    if(!currentMember(group,it))return feedback('分组已更新，请返回后重新查看。');
-   analyze.disabled=true;setText(analyze,'本机分析中…');
+   const payload=providers.payload();
+   if(!payload)return settings(()=>{if(currentMember(group,it))inspect(it,group)});
+   analyze.disabled=true;setText(analyze,'分析中…');
    try{
-    const data=await apiPost('/analyze',{id:group.id,ids:[it.id]});
+    const data=await apiPost('/analyze',{id:group.id,ids:[it.id],...payload});
     if(modal.open&&analyze.isConnected&&currentMember(group,it))inspect(it,group,data)
    }catch(error){
     if(modal.open&&analyze.isConnected)feedback(error.message)
@@ -471,6 +472,19 @@
   }
   if(data.orgGroup){chooseGroup(data.orgGroup);paintGroups();return}
   switch(button.id){
+   case 'orgInsight':{
+    const g=current(),payload=providers.payload();
+    if(!g)return;
+    if(!payload)return settings();
+    button.disabled=true;setText(button,'分析中…');
+    try{
+     const value=await apiPost('/insight',{id:g.id,...payload});
+     if(!visible||current()!==g||value.id!==g.id)return;
+     Object.assign(g,value);paintGroups()
+    }catch(error){toast(error.message)}
+    finally{if(button.isConnected){button.disabled=false;setText(button,'分析本组')}}
+    return
+   }
    case 'orgShowManual':{
     manualOnly=!manualOnly;
     area='temp';scope='';$('orgQuery').value='';$('orgFind').value='';$('orgOnlyEligible').checked=false;
@@ -523,7 +537,7 @@
    if(version!==scanVersion||!visible)return;
    scanError=error.message;inventory.scanning=false;paint();return
   }
-  if(inventory.scanning||inventory.analyzing)timer=setTimeout(()=>check(false),950)
+  if(inventory.scanning)timer=setTimeout(()=>check(false),950)
  }
  window.kuriOrganize={
   open(){

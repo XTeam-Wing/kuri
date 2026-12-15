@@ -87,7 +87,7 @@ func TestReviewPrivateFieldsStayLocal(t *testing.T) {
 		}
 		return reviewResponse(http.StatusOK, `{"output_text":"  核实后再处理。 "}`), nil
 	})}
-	got, err := reviewOne(t.Context(), item, key, client)
+	got, err := reviewOne(t.Context(), anonymize(item), providerConfig{Provider: "minimax"}, key, client)
 	if err != nil || calls != 1 || got != "核实后再处理。" {
 		t.Fatalf("expected one successful review, got %d requests, err=%v", calls, err)
 	}
@@ -115,7 +115,7 @@ func TestReviewResponseHandling(t *testing.T) {
 				}
 				return reviewResponse(test.status, test.body), nil
 			})}
-			text, err := reviewOne(t.Context(), advice.Item{}, marker, client)
+			text, err := reviewOne(t.Context(), anonymize(advice.Item{}), providerConfig{Provider: "minimax"}, marker, client)
 			if text != test.want || (err != nil) != (test.want == "") {
 				t.Fatal("unexpected response or error state")
 			}

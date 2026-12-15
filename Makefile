@@ -24,7 +24,6 @@ check:
 	go test -race -shuffle=on ./...
 	@for file in web/*.js; do node --check "$$file" || exit 1; done
 	@for file in scripts/*.sh; do bash -n "$$file" || exit 1; done
-	python3 -I -B internal/localmodel/test_qwen.py
 
 package-macos:
 	$(BUILD) package "$(ARCH)" "$(OUT)"

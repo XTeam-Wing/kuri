@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id);
 const auth=location.hash.slice(1)||sessionStorage.getItem('session');
 if(auth){sessionStorage.setItem('session',auth);history.replaceState(null,'',location.pathname)}
-let page='home',group='all',state,rowsByID=new Map(),selected=new Set(),key='',timer,poll,operation=false;
+let page='home',group='all',state,rowsByID=new Map(),selected=new Set(),timer,poll,operation=false;
 const modal=$('modal');
 const fmt=n=>Number(n.toFixed(2)).toLocaleString('en-US',{maximumFractionDigits:2});
 const groups={all:'智能推荐',cache:'应用缓存',ai:'AI 工具',worktree:'工作树',deps:'项目依赖',docker:'Docker'};
@@ -15,7 +15,7 @@ const ignoredTree=item=>item?.group==='worktree'&&item.treeCheck==='ignored'&&!i
 const hasArtifacts=item=>item?.group==='worktree'&&item.branch&&item.action==='reveal'&&!item.active&&
  item.artifactCount>0&&item.artifactBytes>0&&['manual','blocked'].includes(item.profile);
 const unavailable=()=>operation||state.scanning||state.busy;
-let refreshVersion=0,startingBatch=false,followingBatch=false,observedCloud=false,batchNote='';
+let refreshVersion=0,startingBatch=false,followingBatch=false;
 function when(item){
  if(!(item.modified>0))return '—';
  const day=date=>Date.UTC(date.getFullYear(),date.getMonth(),date.getDate());
@@ -46,14 +46,14 @@ function activityNote(item){
  const info=item.context||{},age=Math.floor(Date.now()/1000)-info.lastActive;
  return info.threads>0&&info.lastActive>0&&age>=0&&age<72*3600?active:'上次扫描时已受保护。请重新扫描确认会话状态。'
 }
-const modelNames={apple:'Apple 端侧模型',qwen:'本机 Qwen',minimax:'MiniMax'};
-const validAI=item=>!!(item.ai&&Object.hasOwn(modelNames,item.provider));
+const providers=window.kuriProviders;
+const validAI=item=>!!(item.ai&&item.provider&&item.provider!=='rules'&&item.method==='generated');
 const summary=item=>validAI(item)?item.ai:(item.impact||item.reason);
 const lineFor=item=>summary(item)||item.active;
 const trees=()=>state.items.filter(item=>item.group==='worktree'&&item.branch);
 const fromCodex=item=>item.group==='worktree'&&item.origin==='Codex';
-const cloudBusy=()=>state?.analyzing&&(state.model==='minimax'||(followingBatch&&!observedCloud&&!state.cloudError));
-const analysisStatus=()=>cloudBusy()?'MiniMax 正在批量总结':state.analyzing?'本机正在生成摘要':'';
+const cloudBusy=()=>!!state?.analyzing;
+const analysisStatus=()=>cloudBusy()?providers.label(state.model)+' 正在总结':'';
 let codexOnly=false,treeFilter='all';
 function userHome(){return state?.home||''}
 function targetAt(path){return state?.items.find(item=>item.path===path&&item.group!=='docker')}
@@ -144,7 +144,7 @@ function selection(){
  $('choose').querySelector('span').textContent='稳妥方案'+(safe.length&&!state.scanning?' · '+size(sum(safe,'private')):'');
  $('choose').title='只预览近期未修改的低风险缓存';
  $('deep').title='预览可重建缓存和闲置项目依赖，保留使用中的目录';
- setText($('analysis'),state.analyzing?'正在总结…':'本机分析');
+ setText($('analysis'),state.analyzing?'正在总结…':'清理建议');
 }
 function matchesSearch(item){
  const q=$('query').value.trim().toLowerCase();
@@ -280,7 +280,7 @@ function rowHTML(item){
   const treeID=item.group==='worktree'&&item.branch?'<em class="treeID">'+esc(treeName(item))+'</em>':'';
   const suggestion=badge(item);
   const analyze=item.group==='worktree'?'<span class="right">'+ico('next')+'</span>':
-   '<button class="analyzeButton" data-analyze title="在本机分析用途和移除风险" aria-label="AI 分析 '+esc(label)+'">'+ico('spark')+' AI 分析</button>';
+   '<button class="analyzeButton" data-analyze title="核对用途和移除影响，已启用 API 时发送匿名信息" aria-label="AI 分析 '+esc(label)+'">'+ico('spark')+' AI 分析</button>';
   const actions=manualItem(item)?'<span class="singleActions">'+analyze+'<button class="manualLink" data-manual aria-label="手动移除 '+esc(label)+'" title="核对目录及影响，单独确认后才移到废纸篓" '+(state.busy||state.scanning?'disabled':'')+'>'+ico('trash')+'手动移除</button></span>':analyze;
   const tail=group==='worktree'
    ?'<span class="artifactSize">'+(treeFilter==='ready'?size(item.private):hasArtifacts(item)?size(item.artifactBytes)+'<small>'+item.artifactCount+' 个文件</small>':'—')+'</span>'+treeAction(item)
@@ -296,14 +296,10 @@ async function refresh(){
   const next=await api('/api/state');
   if(version!==refreshVersion)return;
   state=next;
-  if(cloudBusy()){
-   followingBatch=true;
-   if(state.model==='minimax')observedCloud=true
-  }
+  if(cloudBusy())followingBatch=true;
   else if(followingBatch&&!startingBatch){
-   followingBatch=false;observedCloud=false;
-   batchNote=state.cloudError||'批量总结已结束，当前有 '+state.items.filter(item=>validAI(item)&&item.provider==='minimax').length+' 项 MiniMax 摘要。';
-   if(!$('batchStatus')||!modal.open)toast(batchNote)
+   followingBatch=false;
+   toast(state.cloudError||'批量总结已完成，共 '+state.items.filter(validAI).length+' 项有 AI 摘要')
   }
   rowsByID=new Map(state.items.map(item=>[item.id,item]));
   selected=new Set(picked().map(item=>item.id));
@@ -342,11 +338,11 @@ function treeName(item){
  return item.origin==='Codex'?'Codex · '+name:item.origin||'Git'
 }
 function aiLabel(item){
- return validAI(item)?modelNames[item.provider]+(item.method==='ranked'?' · AI 判断':item.method==='extractive'?' · AI 摘选':' · AI 生成'):'本地规则'
+ return validAI(item)?providers.label(item.provider)+' · AI 摘要':'本机规则'
 }
 function summaryPanel(item,review=false){
  return '<div class="ai" data-live="'+esc(item.id)+'"><div class="aihead">'+ico('spark')+'<span data-label>'+esc(aiLabel(item))+'</span>'+
-  (review?'<span class="spacer"></span><button class="mini" id="ask">'+(key?'发送并复核':'云端复核设置')+'</button>':'')+
+  (review?'<span class="spacer"></span><button class="mini" id="ask">AI 服务设置</button>':'')+
   '</div><p data-summary'+(review?' id="opinion"':'')+'>'+esc(summary(item))+'</p></div>'
 }
 function localFacts(item){
@@ -358,22 +354,18 @@ function localFacts(item){
 }
 function coverage(){
  const nonempty=state.items.filter(item=>item.size>0);
- const cloud=nonempty.filter(item=>validAI(item)&&item.provider==='minimax');
- const local=nonempty.filter(item=>validAI(item)&&item.provider!=='minimax');
- const qwen=local.filter(item=>item.provider==='qwen').length;
- const picked=local.filter(item=>item.method==='extractive').length;
- const covered=cloud.length+local.length;
- return '<div class="aihead">'+ico('spark')+' 非空项目 · '+covered+' / '+nonempty.length+' 项有 AI 摘要</div>'+
-  '<div class="sourceCounts"><span>MiniMax <b>'+cloud.length+'</b></span><span>本机 AI <b>'+local.length+'</b></span><span>本地规则 <b>'+(nonempty.length-covered)+'</b></span></div>'+
-  '<p>本机 Qwen '+qwen+' 项、Apple '+(local.length-qwen)+' 项。共 '+(local.length-picked)+' 项本机生成，'+picked+' 项本机评分摘选。'+
-  (state.analyzing?analysisStatus()+'。':'')+'</p>'+
+ const count=nonempty.filter(validAI).length;
+ const mode=providers.configured()?'已启用 '+providers.label():'未启用 API · 使用基础规则';
+ return '<div class="aihead">'+ico('spark')+esc(mode)+'</div>'+
+  '<p>'+count+' 项已有 API 摘要缓存，'+(nonempty.length-count)+' 项使用规则说明。扫描和归类不发出模型请求。</p>'+
+  (state.analyzing?'<p>'+esc(analysisStatus())+'</p>':'')+
   (state.cloudError&&!cloudBusy()?'<p class="confirmtext">'+esc(state.cloudError)+'</p>':'')
 }
 // Update only the live text. A cloud review, keyboard focus, active selection
 // and consent checkbox must survive changes in other summaries.
 function syncDialog(){
  const body=$('modalBody');
- if(!body.querySelector('[data-live],#coverage,#batchStatus'))return;
+ if(!body.querySelector('[data-live],#coverage'))return;
  const scroll=body.scrollTop;
  const live=body.querySelectorAll('[data-live]');
  let count=0;
@@ -384,9 +376,9 @@ function syncDialog(){
   setText(block.querySelector('[data-summary]'),summary(item));
   if(validAI(item))count++
  }
- setText($('planCoverage'),count?'AI 已总结 '+count+' 项':'本机分析');
+ setText($('planCoverage'),count?'AI 已总结 '+count+' 项':'基础规则');
  if($('coverage'))render('coverage',coverage());
- if($('batchStatus'))syncBatch();
+
  if(body.scrollTop!==scroll)body.scrollTop=scroll
 }
 function analysisView(){
@@ -399,12 +391,35 @@ function analysisView(){
  const top=largest?'其中 '+esc(largest.name)+' 占 '+size(largest.private)+'，'+esc(largest.impact)+'。':'';
  const risk=projects.filter(it=>it.changed||it.untracked);
  const memo=projects.filter(it=>it.context?.threads>0);
- show('本机分析','<div class="summary">'+kpis.map(([label,items])=>'<div><span>'+label+'</span><b>'+size(sum(items,'private'))+'</b></div>').join('')+'</div>'+
+ show('清理建议','<div class="summary">'+kpis.map(([label,items])=>'<div><span>'+label+'</span><b>'+size(sum(items,'private'))+'</b></div>').join('')+'</div>'+
   '<div class="ai" id="coverage">'+coverage()+'</div>'+
+  '<div id="cleanupRoutes">'+
+   '<button data-route="log">废纸篓与恢复记录<span>核对仍占空间的项目 '+ico('next')+'</span></button>'+
+   '<button data-route="artifacts">工作树内的可核对产物<span>'+size(sum(projects.filter(hasArtifacts),'artifactBytes'))+' · 保留代码 '+ico('next')+'</span></button>'+
+   '<button data-route="manual">单独确认的应用与依赖<span>'+all.filter(manualItem).length+' 项 · 逐项查看 '+ico('next')+'</span></button>'+
+   '<button data-route="organize">临时目录与工作树<span>按来源和用途归类 '+ico('next')+'</span></button>'+
+   '<button data-route="docker">Docker 与 Kiri<span>仅核对，不计入清理方案 '+ico('next')+'</span></button></div>'+
   '<h3>先看大额可重建项目</h3><p>深度方案包含稳妥方案。'+top+' 清理不会自动执行。</p>'+
   '<h3>工作树里也有独立的数据</h3><p>共有 '+projects.length+' 棵工作树，'+risk.length+' 棵有未提交或未跟踪内容。'+codex.length+' 棵来自 Codex 工作目录。全部工作树中，'+memo.length+' 棵匹配到 Codex 会话，'+(projects.length-memo.length)+' 棵未关联。未关联不代表闲置。</p>'+
   '<h3>共享依赖容易高估</h3><p>'+deps.length+' 个依赖目录合计 '+size(sum(deps,'size'))+'，独占 '+size(sum(deps,'private'))+'。工作树的总占用已经包含这些子项，深度方案只累计可重建的独占部分。</p>'+
-  '<h3>最近一次扫描</h3><p>'+(state.finished?dateTime(state.finished)+' · '+fmt((state.durationMs||0)/1000)+' 秒 · 复用 '+(state.reused||0)+' 项。':'首次扫描中。')+esc(state.docker)+'。按住 Option 点重新扫描可强制全量检查。</p>',[['返回',closeDialog],['云端复核设置',()=>settings()],['查看工作树',()=>{closeDialog();$('query').value='';$('groups').querySelector('[data-group="worktree"]').click()},'mini','git']])
+  '<h3>最近一次扫描</h3><p>'+(state.finished?dateTime(state.finished)+' · '+fmt((state.durationMs||0)/1000)+' 秒 · 复用 '+(state.reused||0)+' 项。':'首次扫描中。')+esc(state.docker)+'。按住 Option 点重新扫描可强制全量检查。</p>',[['返回',closeDialog],['AI 服务设置',()=>settings()],['查看工作树',()=>{closeDialog();$('query').value='';$('groups').querySelector('[data-group="worktree"]').click()},'mini','git']])
+ $('cleanupRoutes').onclick=e=>{
+  const route=e.target.closest('[data-route]')?.dataset.route;if(!route)return;
+  if(route==='manual')return manualOverview();
+  closeDialog();
+  if(route==='log'||route==='organize')return switchPage(route);
+  $('query').value='';
+  $('groups').querySelector('[data-group="'+(route==='docker'?'docker':'worktree')+'"]').click();
+  if(route==='artifacts')filterTrees('artifacts')
+ }
+}
+function manualOverview(){
+ const list=state.items.filter(manualItem).sort((a,b)=>b.private-a.private);
+ show('单独确认的应用与依赖','<p>按独占空间排序。每项需要单独核对用途和目录名，不计入深度方案。</p><div id="cleanupRoutes">'+
+  (list.map(i=>'<button data-inspect="'+esc(i.id)+'">'+esc(i.name)+'<span>'+size(i.private)+' '+ico('next')+'</span></button>').join('')||'<p>当前没有可单独确认的目录。</p>')+
+  '</div>',[['返回建议',analysisView]]);
+ $('cleanupRoutes').onclick=e=>{const id=e.target.closest('[data-inspect]')?.dataset.inspect;if(id)detail(id)}
+
 }
 function contextPanel(item){
  const info=item.context||{};
@@ -420,43 +435,16 @@ function contextPanel(item){
   (changes?'<p class="confirmtext">已修改 '+(item.changed||0)+' 项　·　未跟踪 '+(item.untracked||0)+' 项</p>':'')+
   (pieces.length?'<h3>主要内容</h3>'+pieces.map(piece=>'<div class="piece"><span>'+esc(piece.name)+'</span><span>'+size(piece.size)+'</span><span>独占 '+size(piece.private)+'</span></div>').join(''):'')+'</div>'
 }
-function syncBatch(){
- const btn=$('summarize'),status=$('batchStatus');
- if(!btn||!modal.open)return;
- const pending=startingBatch||cloudBusy()||followingBatch;
- btn.disabled=pending||state.scanning||state.busy||!state.items.length||$('apiKey').value.trim().length<8;
- setText(btn,pending?'总结中…':'批量总结');
- const error=!pending&&state.cloudError;
- status.classList.toggle('confirmtext',!!error);
- setText(status,pending?'MiniMax 正在批量总结，可关闭设置查看进度。':error||batchNote||
-  (state.scanning?'扫描完成后可开始批量总结。':state.analyzing?'开始批量总结后将暂停本机生成。':'批量总结会调用 MiniMax 国内站，按实际用量计费。'))
-}
-async function summarize(){
- if($('summarize').disabled)return;
- const field=$('apiKey'),value=field.value.trim();
- if(!value||/\s/.test(value)||value.length>4096)return feedback('请输入有效的个人密钥');
- startingBatch=true;batchNote='';syncBatch();
+function settings(next){return providers.open(next)}
+async function runBatch(payload){
+ if(startingBatch||cloudBusy()||unavailable())return toast('请等待本次扫描、分析或清理结束。');
+ startingBatch=true;
  try{
-  await api('/api/summarize',{key:value});
-  if(field.value.trim()===value)field.value='';
+  await api('/api/summarize',payload);
   followingBatch=true
- }catch(error){
-  if(modal.open&&$('apiKey')===field)feedback(error.message);else toast(error.message);
-  return
- }finally{startingBatch=false;syncBatch()}
+ }catch(error){toast(error.message);return}
+ finally{startingBatch=false}
  await refresh()
-}
-function settings(next){
- show('AI 总结设置','<div class="ai"><div class="aihead">'+ico('guard')+' 新增摘要默认在本机生成</div><p>已生成的摘要从本机缓存读取。新增项目优先使用本机 Qwen。无法使用时保留本地说明。AI 不会更改保护规则或勾选项目。</p></div>'+
-  '<h3>MiniMax-M4 · 可选云端分析</h3><p>点击「批量总结」或详情页的「发送并复核」才会请求云端，可能产生费用。仅发送通用用途标签、目录占用区间和独占空间区间，不含路径、文件名、项目、分支或会话信息。</p>'+
-  '<div class="keyRow"><input aria-label="MiniMax 个人密钥" id="apiKey" type="password" autocomplete="off" placeholder="输入个人 API Key"><button id="summarize" class="gold" disabled>批量总结</button></div>'+
-  '<p id="batchStatus" role="status"></p><p>批量总结仅使用这次输入的密钥。如需单项复核，可为当前窗口暂存密钥，退出后失效。</p>',[
-  ['取消',closeDialog],['清除密钥',()=>{key='';closeDialog();toast('本次会话密钥已清除')}],
-  ['用于单项复核',()=>{const value=$('apiKey').value.trim();if(value.length<8||value.length>4096||/\s/.test(value))return feedback('请输入有效的个人密钥');key=value;$('apiKey').value='';closeDialog();if(next)next();else toast('当前窗口已配置 AI 复核')},'mini']
- ]);
- $('apiKey').oninput=syncBatch;
- $('summarize').onclick=summarize;
- syncBatch()
 }
 function explain(){
  if(group==='worktree')return show('如何核对工作树','<h3>整理产物</h3><p>只列出 .local 下由 Git 忽略、至少 72 小时未修改、已分配空间至少 1 MB 且测得独占空间的候选文件。按类型和元数据识别，未查看文件内容。压缩包、日志和实验结果可能是唯一副本。</p><h3>核对整树</h3><p>满足 Git 登记、合入、未修改和忽略项检查后，才能单独确认移走整个工作目录。当前筛选范围内的独占量单独统计，不与普通清理方案相加。</p><h3>清理后</h3><p>项目先进入废纸篓，栗子不会自动清空。请确认工作成果完整，再决定是否清空废纸篓。</p>',[['知道了',closeDialog,'gold']]);
@@ -478,10 +466,10 @@ function detail(id,report=null){
      item.active&&item.artifactCount?'<p class="fileHint">.local 下有 '+item.artifactCount+' 个文件符合大小和时间条件，独占 '+size(item.artifactBytes)+'。当前受保护，未计入可整理产物。</p>':'')+'</section>':'';
  const value=(label,value)=>'<div><span>'+label+'</span><b>'+esc(value)+'</b></div>';
  const note=report?'<div class="ai reportEvidence"><div class="aihead">'+ico(validAI(item)?'spark':'info')+esc(aiLabel(item))+
-   '<span class="spacer"></span><button class="mini" id="ask">'+(key?'发送并复核':'云端复核设置')+'</button></div>'+
-   '<p id="opinion">'+esc(item.ai||summary(item))+'</p><p class="reportNote">本次分析仅在本机进行，未发送云端。</p></div>':summaryPanel(item,true);
- show(report?'本机分析结果':'项目详情','<div class="rowtop">'+appIcon(item.icon)+'<strong>'+esc(item.name)+'</strong><span class="spacer"></span>'+
-  '<button class="analyzeButton" id="analyzeTarget" title="只在本机分析">'+ico('spark')+(report?' 重新分析':' AI 分析')+'</button></div><div class="path">'+esc(item.path)+'</div>'+
+   '<span class="spacer"></span><button class="mini" id="ask">AI 服务设置</button></div>'+
+   '<p id="opinion">'+esc(item.ai||summary(item))+'</p><p class="reportNote">'+(validAI(item)?'仅提供通用用途与空间区间，移除权限由本机核对。':'当前显示本机规则说明。')+'</p></div>':summaryPanel(item,true);
+ show(report?'分析结果':'项目详情','<div class="rowtop">'+appIcon(item.icon)+'<strong>'+esc(item.name)+'</strong><span class="spacer"></span>'+
+  '<button class="analyzeButton" id="analyzeTarget" title="启用 API 后，点击发送用途和空间区间">'+ico('spark')+(report?' 重新分析':' AI 分析')+'</button></div><div class="path">'+esc(item.path)+'</div>'+
  '<div class="summary">'+value('目录占用',size(item.size))+value('独占空间',item.group==='docker'?'单独统计':size(item.private))+value('最近修改',when(item))+'</div>'+
  (report?note+treeStatus:treeStatus+note)+
  (item.warning?'<p class="confirmtext">'+esc(item.warning)+'</p>':'')+
@@ -490,18 +478,10 @@ function detail(id,report=null){
  (report&&item.files?'<p>本机检查了 '+Number(item.files).toLocaleString('zh-CN')+' 个文件。</p>':'')+contextPanel(item)+
  (treeStatus?'':badge(item)+(item.active?'<p class="confirmtext">'+esc(activityNote(item))+'</p>':'')+
  (item.reason?'<p>'+esc(item.reason)+'</p>':''))+
- (item.unknown?'<p>其中 '+size(item.unknown)+' 无法确定独占量，未计入预计释放。</p>':'')+
- '<p id="extraReview" hidden></p>',actions);
+ (item.unknown?'<p>其中 '+size(item.unknown)+' 无法确定独占量，未计入预计释放。</p>':''),actions);
  if(report||actions.length>3||manualItem(item))modal.classList.add('wide');
  $('analyzeTarget').onclick=()=>analyzeTarget(item);
- const ask=$('ask'),opinion=$('extraReview');
- ask.onclick=async()=>{
-  if(!key){settings(()=>detail(id,report));return}
-  ask.disabled=true;opinion.hidden=false;opinion.textContent='正在复核本项…';
-  try{const res=await api('/api/review',{id,key});opinion.textContent='MiniMax 复核 · '+res.text}
-  catch(err){opinion.textContent=err.message}
-  finally{ask.disabled=false}
- };
+ $('ask').onclick=()=>settings(()=>detail(id,report));
 }
 function unlockAdvice(item){
  const reason=String(item.active);
@@ -514,11 +494,13 @@ function unlockAdvice(item){
 async function analyzeTarget(item){
  if(operation)return;
  const {id,path}=item;
- show('正在本机分析','<div class="localCheck" role="status">'+ico('spark')+'<strong>'+esc(item.name)+'</strong></div>'+
-  '<p>正在核对用途、占用和移除影响。本次分析不会调用云端，也不会移动文件。</p>',[['关闭',closeDialog]]);
+ const payload=providers.payload();
+ if(!payload)return settings(()=>{if(rowsByID.has(id))detail(id)});
+ show('正在请求 '+providers.label(),'<div class="localCheck" role="status">'+ico('spark')+'<strong>'+esc(item.name)+'</strong></div>'+
+  '<p>只发送用途标签和容量区间。本次核对不会移动文件。</p>',[['关闭',closeDialog]]);
  const marker=$('modalBody').firstElementChild;
  try{
-  const data=await api('/api/analyze',{id});
+  const data=await api('/api/analyze',{id,...payload});
   // A closed or replaced dialog belongs to another interaction. Do not
   // overwrite it, and never merge a previous cloud summary into this report.
   if(!modal.open||!marker.isConnected)return;
@@ -528,7 +510,7 @@ async function analyzeTarget(item){
    ai:data.ai||'',provider:data.provider||'rules',method:data.method||'rules',
    active:data.active||current.active,parts:data.parts||[]})
  }catch(error){
-  if(modal.open&&marker.isConnected)show('未完成本机分析','<p>'+esc(error.message)+'</p>',[
+  if(modal.open&&marker.isConnected)show('未完成分析','<p>'+esc(error.message)+'</p>',[
    ['关闭',closeDialog],['返回详情',()=>detail(id)],['重新分析',()=>analyzeTarget(item),'gold','spark']])
  }
 }
@@ -558,9 +540,9 @@ async function manualCheck(item,report){
    '<p>可单独移走一个模型的全部版本。请选择范围，下一步再确认目录名。</p>'+
    '<div class="modelOptions">'+options.map((p,n)=>{
     const all=p===preview;
-    const note=all?'包括全部模型和其他文件':p.usedByKuri?'栗子离线分析依赖此模型':'请确认其他任务不再依赖此模型';
+    const note=all?'包括全部模型和其他文件':'请确认其他任务不再依赖此模型';
     return '<button data-model="'+n+'" class="'+(all?'allModels':'')+'">'+appIcon(item.icon)+
-     '<span><b>'+esc(all?'移除整个模型库':p.basename)+'</b><small class="'+(p.usedByKuri?'modelDependency':'')+'">'+note+'</small></span>'+
+     '<span><b>'+esc(all?'移除整个模型库':p.basename)+'</b><small>'+note+'</small></span>'+
      '<span>独占 '+size(p.private)+'</span>'+ico('next')+'</button>'
    }).join('')+'</div>',[['返回查看',back],['访达定位',()=>api('/api/reveal',{id}),'mini','folder']]);
   modal.classList.add('wide');
@@ -827,7 +809,7 @@ function plan(confirming){
  if(!state.scanning)buttons.push([confirming?'确认移至废纸篓':'继续确认',confirming?commit:()=>plan(true),'gold','trash']);
  const top=list[0],aiCount=list.filter(validAI).length;
  const deps=list.filter(it=>it.group==='deps').length;
- show((confirming?'确认移至废纸篓':'清理方案')+' · '+list.length+' 项','<div class="ai overview"><div class="aihead">'+ico('spark')+'<span id="planCoverage">'+(aiCount?'AI 已总结 '+aiCount+' 项':'本机分析')+'</span><span class="spacer"></span>预计释放 '+size(sum(list,'private'))+'</div><p>最大项为 '+esc(top.name)+'，占 '+size(top.private)+'。'+(deps?'包含 '+deps+' 个项目依赖目录，构建前需重新安装。':'不含项目依赖。')+'整棵工作树和容器数据不在此清单中。</p></div><p>需自行清空废纸篓后才会释放空间。可逐项移出清单。</p>'+
+ show((confirming?'确认移至废纸篓':'清理方案')+' · '+list.length+' 项','<div class="ai overview"><div class="aihead">'+ico('spark')+'<span id="planCoverage">'+(aiCount?'AI 已总结 '+aiCount+' 项':'基础规则')+'</span><span class="spacer"></span>预计释放 '+size(sum(list,'private'))+'</div><p>最大项为 '+esc(top.name)+'，占 '+size(top.private)+'。'+(deps?'包含 '+deps+' 个项目依赖目录，构建前需重新安装。':'不含项目依赖。')+'整棵工作树和容器数据不在此清单中。</p></div><p>需自行清空废纸篓后才会释放空间。可逐项移出清单。</p>'+
  (count?'<p class="confirmtext">其中 '+count+' 项需要复核。请先停止相关构建、退出对应应用，确认这些内容可以重新生成。</p>':'')+
  (state.scanning?'<p>扫描完成后再执行清理。</p>':'')+rows,buttons);
  modal.classList.add('wide');
@@ -845,10 +827,7 @@ async function commit(){
  }catch(error){show('清理未完成','<p>'+esc(error.message)+'</p>',[['返回',closeDialog]])}
  finally{operation=false;$('closeModal').disabled=false;await refresh()}
 }
-function historyView(){
- render('history',state.history.map(record=>'<div class="historyrow">'+ico('archive')+'<div><b>'+esc(record.name)+'</b><time>'+dateTime(record.when)+'</time><small><bdi>'+esc(record.path)+'</bdi></small></div><span>'+size(record.size)+'</span>'+(record.restored?'<span class="badge low">已恢复</span>':'<button class="mini" data-restore="'+record.id+'">恢复</button>')+'</div>').join('')||
- '<div class="emptymsg"><img src="icon.png" alt=""><strong>还没有清理记录</strong><p>首次清理后，在这里查看和恢复项目。</p><button class="link" id="homeLink">查看智能推荐</button></div>')
-}
+function historyView(){window.kuriRecovery.render()}
 function filterTrees(filter){
  treeFilter=treeFilter===filter?'all':filter;
  if(filter==='all'){codexOnly=false;$('query').value=''}
@@ -883,7 +862,7 @@ function init(){
   finally{btn.disabled=false;btn.textContent='刷新容器统计'}
  };
  modal.oncancel=event=>{if(operation)event.preventDefault()};
- modal.onclose=()=>{if($('apiKey'))$('apiKey').value=''};
+ providers.init();
  $('scan').onclick=async event=>{try{await api(state.scanning?'/api/stop':'/api/scan',event.altKey?{confirm:'full'}:{});selected.clear();await refresh()}catch(err){toast(err.message)}};
  $('rows').onclick=e=>{
   const choice=e.target.closest('[data-select]');

@@ -12,30 +12,29 @@ import (
 	"time"
 
 	"kuri/internal/advice"
-	"kuri/internal/localmodel"
+
 	"kuri/internal/scan"
 )
 
 // Never serialize a permit's identity checks or restore it across launches.
 type manualPermit struct {
-	Ticket     string         `json:"ticket"`
-	ID         string         `json:"id"`
-	Name       string         `json:"name"`
-	Path       string         `json:"path"`
-	Basename   string         `json:"basename"`
-	Size       int64          `json:"size"`
-	Private    int64          `json:"private"`
-	Modified   int64          `json:"modified"`
-	Files      int64          `json:"files"`
-	Impact     string         `json:"impact"`
-	Warning    string         `json:"warning"`
-	Models     []manualPermit `json:"models,omitempty"`
-	UsedByKuri bool           `json:"usedByKuri,omitempty"`
-	inode      uint64
-	item       advice.Item
-	stamp      [32]byte
-	revision   int
-	expires    time.Time
+	Ticket   string         `json:"ticket"`
+	ID       string         `json:"id"`
+	Name     string         `json:"name"`
+	Path     string         `json:"path"`
+	Basename string         `json:"basename"`
+	Size     int64          `json:"size"`
+	Private  int64          `json:"private"`
+	Modified int64          `json:"modified"`
+	Files    int64          `json:"files"`
+	Impact   string         `json:"impact"`
+	Warning  string         `json:"warning"`
+	Models   []manualPermit `json:"models,omitempty"`
+	inode    uint64
+	item     advice.Item
+	stamp    [32]byte
+	revision int
+	expires  time.Time
 }
 
 var staleManual = errors.New("目录或确认信息已变化，请重新核对后再移除")
@@ -73,11 +72,7 @@ func modelOptions(ctx context.Context, home string, parent manualPermit) ([]manu
 		p.Name = "ModelScope · " + child.Name
 		p.Size, p.Private, p.Modified, p.Files = child.Size, child.Private, child.Modified, child.Files
 		p.Impact = "移走此模型的所有本地版本，其他模型目录保留。"
-		p.UsedByKuri = strings.EqualFold(child.Name, localmodel.ModelDirectory)
 		p.Warning = "其他程序可能依赖此模型，请先确认需要时能重新下载。"
-		if p.UsedByKuri {
-			p.Warning = "栗子的离线分析依赖这个模型。移走后需恢复权重才能继续使用本机 Qwen。"
-		}
 		options = append(options, p)
 	}
 	return options, ctx.Err()
@@ -94,7 +89,7 @@ func (p *manualPermit) sameTarget(info os.FileInfo) bool {
 func manualIdentity(item advice.Item) advice.Item {
 	// A background explanation may finish while the user reviews a permit.
 	// Display-only text cannot grant or revoke the directory identity.
-	item.AI, item.Method, item.Provider = "", "", ""
+	clearSummary(&item)
 	return item
 }
 
@@ -118,7 +113,7 @@ func (a *app) checkManualActivity(ctx context.Context, item advice.Item) error {
 func manualWarning(home string, item advice.Item) string {
 	switch {
 	case item.Path == filepath.Join(home, ".cache/modelscope/models"):
-		return "栗子复用本机 Qwen，移走可能使离线 AI 失效。此操作会移动整个模型目录。"
+		return "此操作会移动整个模型目录。依赖其中权重的开发和训练任务可能需要重新下载模型。"
 	case item.Path == filepath.Join(home, ".cache/codex-runtimes"):
 		return "请先结束依赖此运行时的 Codex 任务。移走后可能需要联网重装运行时。"
 	case strings.Contains(item.Name, "模型"):

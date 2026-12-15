@@ -157,3 +157,5 @@
  #orgTools,.org-foot,.org-filters,.org-row {padding-block:10px}
  .org-foot {min-height:49px}
 }
+
+#organizePage #orgInsight {margin-left:auto;flex:none;height:27px;font-size:12px;padding-inline:10px}

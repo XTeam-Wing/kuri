@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -126,7 +124,6 @@ func annotate(item advice.Item, activityState *activity.Snapshot, now time.Time)
 	case item.Group == "cache" || item.Group == "deps" || item.Group == "ai":
 		item.Profile = "deep"
 	}
-	item.Fingerprint = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{"v4", item.Group, modelBrief(item), item.Risk, item.Active, item.Context.Commit, item.Branch}, "\x00"))))
 	return item
 }
 
@@ -150,33 +147,4 @@ func retainSpecificHint(item *advice.Item, prev advice.Item) {
 		(strings.Contains(item.Context.Source, "推断") && len(old.Purpose) > len(item.Context.Purpose)) {
 		item.Context.Purpose, item.Context.Source = old.Purpose, "之前的分支名推断"
 	}
-}
-
-func modelBrief(item advice.Item) string {
-	purpose := item.Purpose
-	if (item.Group == "worktree" || item.Group == "deps") && (strings.Contains(item.Source, "推断") || strings.Contains(item.Source, "参考")) {
-		purpose = "推测用于" + purpose
-	}
-	content := map[string]string{"ai": "本地应用数据", "cache": "本地应用缓存", "worktree": "项目工作副本", "deps": "项目开发环境", "docker": "容器资源"}[item.Group]
-	if item.Files > 0 && item.Group != "worktree" {
-		content = fmt.Sprintf("%d 个文件", item.Files)
-	}
-	if item.Group == "worktree" {
-		switch {
-		case item.Size == 0:
-			content = "空目录标记"
-		case strings.HasPrefix(item.Parts[0].Name, ".local"):
-			content = "项目代码与本地调试产物"
-		case strings.Contains(item.Parts[0].Name, "主要为依赖") || item.Parts[0].Name == "node_modules":
-			content = "项目源码和大量依赖包"
-		}
-	}
-	if filepath.Base(item.Path) == "node_modules" {
-		content = "项目依赖包"
-	}
-	impact := item.Impact
-	if item.Active != "" {
-		impact = "尚未确认空闲，移动可能影响当前工作"
-	}
-	return "用途：" + purpose + "，内容：" + content + "，影响：" + strings.TrimSuffix(impact, "。") + "。"
 }

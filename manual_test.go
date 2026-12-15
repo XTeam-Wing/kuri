@@ -193,7 +193,7 @@ func TestManualModelWarningAndMoveFailure(t *testing.T) {
 	}
 	a.items[i.ID] = i
 	p, err := a.previewManual(t.Context(), i.ID)
-	if err != nil || !strings.Contains(p.Warning, "栗子复用本机 Qwen，移走可能使离线 AI 失效") {
+	if err != nil || !strings.Contains(p.Warning, "移动整个模型目录") {
 		t.Fatalf("missing warning %+v, %v", p, err)
 	}
 	a.move = func(string) (string, error) { return "", errors.New("fixture failure") }
@@ -206,7 +206,7 @@ func TestManualModelWarningAndMoveFailure(t *testing.T) {
 func TestManualSingleModel(t *testing.T) {
 	a, _ := manualFixture(t)
 	dir := filepath.Join(a.home, ".cache/modelscope/models")
-	for _, name := range []string{"Qwen--Qwen2.5-0.5B-Instruct", "Example--Coder", "unrelated"} {
+	for _, name := range []string{"Example--Base", "Example--Coder", "unrelated"} {
 		snap := filepath.Join(dir, name, "snapshots", "master")
 		if err := os.MkdirAll(snap, 0700); err != nil {
 			t.Fatal(err)
@@ -234,13 +234,13 @@ func TestManualSingleModel(t *testing.T) {
 	var child manualPermit
 	var dependency string
 	for _, m := range p.Models {
-		if m.UsedByKuri {
+		if m.Basename == "Example--Base" {
 			dependency = m.Path
 			continue
 		}
 		child = m
 	}
-	if dependency != filepath.Join(dir, "Qwen--Qwen2.5-0.5B-Instruct") || child.Path != filepath.Join(dir, "Example--Coder") || child.Ticket == p.Ticket {
+	if dependency != filepath.Join(dir, "Example--Base") || child.Path != filepath.Join(dir, "Example--Coder") || child.Ticket == p.Ticket {
 		t.Fatal("wrong models")
 	}
 	mixed := manualRequest(p)

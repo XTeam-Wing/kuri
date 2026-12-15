@@ -14,7 +14,6 @@ import (
 
 	"kuri/internal/advice"
 	"kuri/internal/desktop"
-	"kuri/internal/localmodel"
 	"kuri/internal/tempfiles"
 )
 
@@ -28,6 +27,7 @@ type groupSummary struct {
 	Root          string `json:"root"`
 	Kind          string `json:"kind"`
 	Reason        string `json:"reason"`
+	Hint          string `json:"hint,omitempty"`
 	AI            string `json:"ai"`
 	Provider      string `json:"provider"`
 	Method        string `json:"method"`
@@ -69,11 +69,10 @@ type member struct {
 }
 
 type organizeState struct {
-	Scanning  bool           `json:"scanning"`
-	Analyzing bool           `json:"analyzing"`
-	Error     string         `json:"error"`
-	Finished  int64          `json:"finished"`
-	Groups    []groupSummary `json:"groups"`
+	Scanning bool           `json:"scanning"`
+	Error    string         `json:"error"`
+	Finished int64          `json:"finished"`
+	Groups   []groupSummary `json:"groups"`
 }
 type memberList struct {
 	Ticket string   `json:"ticket"`
@@ -160,12 +159,12 @@ func (a *app) collectGroups(ctx context.Context, o *organizer, items []advice.It
 	}
 	view.Error = strings.Join(warnings, "")
 	index := map[string]*organization{}
-	inputs := []localmodel.Input{}
+
 	for _, g := range groups {
 		g.ID = randomID()
 		index[g.ID] = g
 		slices.SortFunc(g.members, compareMembers)
-		inputs = append(inputs, g.insight(view.Finished))
+		g.Hint = g.insight(view.Finished)
 		view.Groups = append(view.Groups, g.groupSummary)
 	}
 	slices.SortFunc(view.Groups, func(x, y groupSummary) int {
@@ -180,41 +179,10 @@ func (a *app) collectGroups(ctx context.Context, o *organizer, items []advice.It
 		}
 		return strings.Compare(x.Title, y.Title)
 	})
-	backend := localmodel.Detect(a.home, a.store)
-	view.Analyzing = backend.Python != "" && len(inputs) > 0
-	a.mu.Lock()
-	if a.organizer != o || ctx.Err() != nil {
-		a.mu.Unlock()
-		return
-	}
-	o.groups, o.state = index, view
-	a.mu.Unlock()
-	if !view.Analyzing {
-		return
-	}
-	for chunk := range slices.Chunk(inputs, 128) {
-		err := backend.Generate(ctx, chunk, func(row localmodel.Output) {
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			if a.organizer != o || row.Kind != "ranked" {
-				return
-			}
-			for i := range o.state.Groups {
-				g := &o.state.Groups[i]
-				if row.ID == g.ID {
-					g.AI, g.Method, g.Provider = row.Text, row.Kind, "qwen"
-					break
-				}
-			}
-		})
-		if err != nil {
-			break
-		}
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.organizer == o {
-		o.state.Analyzing = false
+	if a.organizer == o && ctx.Err() == nil {
+		o.groups, o.state = index, view
 	}
 }
 

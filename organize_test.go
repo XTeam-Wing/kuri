@@ -59,7 +59,7 @@ func loadedGroups(t *testing.T, a *app) organizeState {
 	t.Helper()
 	for range 500 {
 		view := a.organize(false)
-		if !view.Scanning && !view.Analyzing {
+		if !view.Scanning {
 			if view.Error != "" {
 				t.Fatal(view.Error)
 			}
@@ -196,7 +196,8 @@ func TestProjectGroupingAndAIPrivacy(t *testing.T) {
 	}
 	for _, g := range groups {
 		g.ID = randomID()
-		data, _ := json.Marshal(g.insight(time.Now().Unix()))
+		g.Hint = g.insight(time.Now().Unix())
+		data, _ := json.Marshal(groupSignal(g.groupSummary))
 		if strings.Contains(string(data), marker) || strings.Contains(string(data), sibling.Head) || strings.Contains(string(data), "/Users/") {
 			t.Fatal("identity reached model")
 		}

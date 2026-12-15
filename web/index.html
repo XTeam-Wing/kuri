@@ -4,13 +4,14 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>栗子 Kuri</title>
 <link rel="icon" href="icon.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="treemap.css"><link rel="stylesheet" href="organize.css">
-<script defer src="icons.js"></script><script defer src="treemap.js"></script><script defer src="app.js"></script><script defer src="organize.js"></script>
+<link rel="stylesheet" href="providers.css"><link rel="stylesheet" href="recovery.css">
+<script defer src="icons.js"></script><script defer src="treemap.js"></script><script defer src="providers.js"></script><script defer src="app.js"></script><script defer src="organize.js"></script><script defer src="recovery.js"></script>
 </head>
 <body>
 <header id="header">
   <div class="brand"><img src="icon.png" alt="">栗子<span>Kuri</span></div>
   <nav aria-label="功能导航"><button data-page="home" class="active"><i data-icon="spark"></i>智能清理</button><button data-page="organize"><i data-icon="cache"></i>AI 归类</button><button data-page="map"><i data-icon="map"></i>空间地图</button><button data-page="log"><i data-icon="clock"></i>清理记录</button></nav>
-  <div class="tools"><button id="scan"><i data-icon="refresh"></i><span>重新扫描</span></button><button id="organizeRefresh" hidden><i data-icon="refresh"></i><span>刷新归类</span></button><button id="settings" aria-label="偏好设置" title="偏好设置"><i data-icon="settings"></i></button></div>
+  <div class="tools"><button id="scan"><i data-icon="refresh"></i><span>重新扫描</span></button><button id="organizeRefresh" hidden><i data-icon="refresh"></i><span>刷新归类</span></button><button id="settings" aria-label="AI 服务设置" title="AI 服务设置"><i data-icon="settings"></i></button></div>
 </header>
 <main>
 <section id="homePage">
@@ -53,7 +54,7 @@
   <span id="treeFoot" hidden><i data-icon="guard"></i>工作树与产物单独核对，不加入普通清理清单。</span>
   <button class="pick" id="clear" disabled><i data-icon="minus"></i></button>
   <div class="selected">已选 <b id="picked">0</b> 项 <span class="divider"></span> 预计释放 <strong id="gains">0 B</strong></div>
-  <span class="spacer"></span><button class="link" id="analysis">本机分析</button><button class="link" id="plan">查看清单</button>
+  <span class="spacer"></span><button class="link" id="analysis">清理建议</button><button class="link" id="plan">查看清单</button>
   <button class="gold" id="clean" disabled><i data-icon="trash"></i>移到废纸篓</button>
  </footer>
 </section>

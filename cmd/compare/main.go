@@ -69,29 +69,27 @@ type comparison struct {
 }
 
 type coverage struct {
-	Analyzing     bool `json:"analyzing"`
-	Inventory     int  `json:"inventoryItems"`
-	Items         int  `json:"items"`
-	Model         int  `json:"modelSummaries"`
-	Generated     int  `json:"generated"`
-	Extractive    int  `json:"extractive"`
-	DeepSummaries int  `json:"deepWithModelSummaries"`
-	Rules         int  `json:"localRules"`
-	Qwen          int  `json:"qwen"`
-	Apple         int  `json:"apple"`
-	MiniMax       int  `json:"minimax"`
-	CodexLinked   int  `json:"codexLinkedItems"`
-	CodexTitles   int  `json:"codexTitleItems"`
-	Worktrees     int  `json:"worktrees"`
-	Markers       int  `json:"emptyWorktreeMarkers"`
-	Protected     int  `json:"protectedWorktrees"`
-	Active        int  `json:"activeWorktrees"`
-	Changed       int  `json:"dirtyWorktrees"`
-	Pinned        int  `json:"pinnedWorktrees"`
-	TreeTitles    int  `json:"worktreesWithCodexTitles"`
-	TreeSummaries int  `json:"worktreesWithModelSummaries"`
-	TreePurposes  int  `json:"worktreesWithPurpose"`
-	TreeUnknown   int  `json:"worktreesWithoutPurpose"`
+	Analyzing     bool           `json:"analyzing"`
+	Inventory     int            `json:"inventoryItems"`
+	Items         int            `json:"items"`
+	Model         int            `json:"modelSummaries"`
+	Generated     int            `json:"generated"`
+	Extractive    int            `json:"extractive"`
+	DeepSummaries int            `json:"deepWithModelSummaries"`
+	Rules         int            `json:"localRules"`
+	Services      map[string]int `json:"services"`
+	CodexLinked   int            `json:"codexLinkedItems"`
+	CodexTitles   int            `json:"codexTitleItems"`
+	Worktrees     int            `json:"worktrees"`
+	Markers       int            `json:"emptyWorktreeMarkers"`
+	Protected     int            `json:"protectedWorktrees"`
+	Active        int            `json:"activeWorktrees"`
+	Changed       int            `json:"dirtyWorktrees"`
+	Pinned        int            `json:"pinnedWorktrees"`
+	TreeTitles    int            `json:"worktreesWithCodexTitles"`
+	TreeSummaries int            `json:"worktreesWithModelSummaries"`
+	TreePurposes  int            `json:"worktreesWithPurpose"`
+	TreeUnknown   int            `json:"worktreesWithoutPurpose"`
 }
 
 type exclusions struct {
@@ -116,8 +114,11 @@ type report struct {
 }
 
 func (i item) hasSummary() bool {
-	return i.Size > 0 && strings.TrimSpace(i.AI) != "" &&
-		(i.Provider == "qwen" || i.Provider == "apple" || i.Provider == "minimax")
+	switch i.Provider {
+	case "minimax", "minimax-intl", "ark", "codex", "openai", "deepseek", "custom", "anthropic", "dashscope":
+		return i.Size > 0 && strings.TrimSpace(i.AI) != ""
+	}
+	return false
 }
 
 // A fallback sentence explains uncertainty but is not a task description.
@@ -155,14 +156,10 @@ func (c *coverage) record(i item) {
 		} else {
 			c.Generated++
 		}
-		switch i.Provider {
-		case "qwen":
-			c.Qwen++
-		case "apple":
-			c.Apple++
-		case "minimax":
-			c.MiniMax++
+		if c.Services == nil {
+			c.Services = map[string]int{}
 		}
+		c.Services[i.Provider]++
 	}
 	c.Rules = c.Items - c.Model
 	if i.Context.Threads > 0 {
@@ -412,7 +409,7 @@ func printText(w io.Writer, r report) {
 	p("共同样本中 %d 项元数据有变化。路径不符的同 ID 有 %d 项。元数据相同不能证明文件内容完全一致。", r.Common.Changed, r.PathMismatch)
 	c := r.Coverage
 	p("v2 非空项模型摘要覆盖 %d/%d（%s），其中生成 %d、评分摘选 %d，其余本地规则 %d。", c.Model, c.Items, ratio(int64(c.Model), int64(c.Items)), c.Generated, c.Extractive, c.Rules)
-	p("按模型计，Qwen %d、Apple %d、MiniMax %d。深度推荐中 %d/%d 项有模型摘要。", c.Qwen, c.Apple, c.MiniMax, c.DeepSummaries, r.V2.Deep.Count)
+	p("共使用 %d 个 API 服务。深度推荐中 %d/%d 项有模型摘要。", len(c.Services), c.DeepSummaries, r.V2.Deep.Count)
 	if c.Analyzing {
 		p("v2 快照仍在生成摘要，覆盖统计为阶段结果。")
 	}

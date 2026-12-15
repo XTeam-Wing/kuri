@@ -48,7 +48,6 @@ func (instance *app) dockerRefresh(ctx context.Context) error {
 	instance.dockerAt = time.Now()
 	instance.last.Docker = status
 	instance.saveScan()
-	instance.queueSummaries()
 	return nil
 }
 

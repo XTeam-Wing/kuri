@@ -58,12 +58,12 @@ func safeCloudText(text string) bool {
 	return true
 }
 
-func miniBatch(ctx context.Context, key string, client *http.Client, batch []signal) ([]string, error) {
+func cloudBatch(ctx context.Context, config providerConfig, key string, client *http.Client, batch []signal) ([]string, error) {
 	data, err := json.Marshal(batch)
 	if err != nil {
 		return nil, err
 	}
-	text, err := miniRequest(ctx, key, client, instruction+string(data), 4800)
+	text, err := config.complete(ctx, key, client, instruction+string(data), 4800)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +73,7 @@ func miniBatch(ctx context.Context, key string, client *http.Client, batch []sig
 		Text    string `json:"摘要"`
 	}
 	if json.Unmarshal([]byte(text), &rows) != nil || len(rows) != len(batch) {
-		return nil, errors.New("MiniMax 返回条目不完整")
+		return nil, errors.New("API 返回条目不完整")
 	}
 	out := make([]string, len(batch))
 	for n, row := range rows {
@@ -86,17 +86,22 @@ func miniBatch(ctx context.Context, key string, client *http.Client, batch []sig
 }
 
 func cloudMatches(old, item advice.Item) bool {
-	return old.Provider == "minimax" && old.Method == "generated" && safeCloudText(old.AI) && anonymize(old) == anonymize(item)
+	return knownProvider(old.Provider) && old.Method == "generated" && safeCloudText(old.AI) && anonymize(old) == anonymize(item)
 }
 
 // Explicit, one-shot opt-in. Only the local snapshot contains the connection
 // between the anonymous signals and the individual projects.
-func (instance *app) startCloud(key string, client *http.Client) error {
+func (instance *app) startCloud(config providerConfig, key string, client *http.Client) error {
+	config, err := normalizeProvider(config)
+	if err != nil {
+		return err
+	}
+	tag := config.cacheID()
 	if !validKey(key) {
-		return errors.New("请输入有效的 MiniMax 国内站 API Key")
+		return errors.New("请输入有效的 API Key")
 	}
 	if !instance.reviewLock.TryLock() {
-		return errors.New("正在处理其他 MiniMax 请求")
+		return errors.New("正在处理其他 AI 请求")
 	}
 	instance.mu.Lock()
 	defer instance.mu.Unlock()
@@ -114,7 +119,7 @@ func (instance *app) startCloud(key string, client *http.Client) error {
 			continue
 		}
 		s := anonymize(item)
-		if cloudMatches(item, item) {
+		if item.Provider == config.Provider && item.AICache == tag && cloudMatches(item, item) {
 			existing[s] = item.AI
 		}
 		if len(inventory[s]) == 0 {
@@ -131,7 +136,7 @@ func (instance *app) startCloud(key string, client *http.Client) error {
 	revision := instance.aiRevision
 	instance.last.CloudError = ""
 	instance.last.Analyzing = true
-	instance.last.Model = "minimax"
+	instance.last.Model = config.Provider
 	go func() {
 		defer instance.reviewLock.Unlock()
 		defer cancel()
@@ -144,9 +149,9 @@ func (instance *app) startCloud(key string, client *http.Client) error {
 			for _, id := range inventory[s] {
 				item, ok := instance.items[id]
 				if ok && anonymize(item) == s {
-					item.AI, item.Provider, item.Method = text, "minimax", "generated"
+					item.AI, item.Provider, item.Method, item.AICache = text, config.Provider, "generated", tag
 					instance.items[id] = item
-					instance.last.Model = "minimax"
+					instance.last.Model = config.Provider
 				}
 			}
 		}
@@ -175,7 +180,7 @@ func (instance *app) startCloud(key string, client *http.Client) error {
 				pending = pending[len(part):]
 				running++
 				go func() {
-					values, err := miniBatch(ctx, key, client, part)
+					values, err := cloudBatch(ctx, config, key, client, part)
 					done <- completion{part, values, err}
 				}()
 			}
@@ -191,7 +196,7 @@ func (instance *app) startCloud(key string, client *http.Client) error {
 				for _, s := range res.signals {
 					failed += len(inventory[s])
 				}
-				if errors.Is(res.err, errMiniDenied) {
+				if errors.Is(res.err, errCloudDenied) {
 					cancel()
 				}
 				continue
@@ -218,11 +223,10 @@ func (instance *app) startCloud(key string, client *http.Client) error {
 			return
 		}
 		if failed > 0 {
-			instance.last.CloudError = fmt.Sprintf("%d 项未通过云端复核，保留本机说明。%s", failed, problem)
+			instance.last.CloudError = fmt.Sprintf("%d 项未通过云端复核，保留已有说明。%s", failed, problem)
 		}
 		instance.last.Analyzing = false
 		instance.saveScan()
-		instance.queueSummaries()
 	}()
 	return nil
 }

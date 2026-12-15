@@ -1,0 +1,33 @@
+#logPage #history{background:none;border:none;margin-top:17px}
+#recoveryMetrics{background:linear-gradient(110deg,#322923 0%,#25232b 40%,#22232c 100%);border:1px solid #493d38;border-radius:15px;padding:18px 22px}
+.recoveryOverview{display:grid;grid-template-columns:1.2fr 1fr 1fr .75fr;gap:18px}
+.recoveryOverview>div+div{border-left:1px solid #ffffff15;padding-left:22px}
+.recoveryOverview span{display:block;color:#bdbdcc;font-size:13px}
+.recoveryOverview strong{display:block;font-weight:570;letter-spacing:-.4px;font-size:23px;margin-top:4px}
+.recoveryOverview>div:first-child strong{color:#ffba7e}
+#recoveryMetrics p{color:#b8b6c0;line-height:1.55;margin:12px 0 0;font-size:12px}
+#recoveryMetrics .recoveryWarning{color:#ffbe8a}
+.recoveryFilters{display:flex;gap:9px;align-items:center;margin:18px 0 12px}
+.recoveryFilters select{border:1px solid var(--line);background:#23242e;border-radius:8px;font-size:13px;height:32px;padding:0 8px;color:#d4d5df}
+.recoveryFilters .search{display:flex;max-width:250px;flex:1 1 155px;min-width:132px}
+.recoveryFilters .search input{width:100%;min-width:0}
+#recoveryTotals{margin-bottom:11px;color:var(--dim);font-size:12px}
+#recoveryList:not(:has(.emptymsg)){border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+#recoveryList .historyrow{display:grid;grid-template-columns:36px minmax(0,1fr) 115px 112px 103px 130px;gap:14px;padding:13px 18px}
+#recoveryList .historyrow>div>b{display:block;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#recoveryList .recoveryMeta,#recoveryList .recoveryBytes{font-size:13px}
+#recoveryList .recoveryMeta time{display:block;margin:5px 0 0;font-size:12px}
+#recoveryList .recoveryBytes{text-align:right;font-weight:550}
+#recoveryList .recoveryBytes small{direction:ltr;font-size:11px;font-weight:440;text-align:right}
+#recoveryList .badge{justify-self:center}
+.recoveryActions{display:flex;justify-content:flex-end;align-items:center;gap:6px}
+.recoveryActions .mini{height:30px;font-size:12px;padding:0 10px}
+.recoveryActions [data-restore]{background:#423229;color:#ffc799}
+.recoveryActions [data-restore]:enabled:hover{background:#5c4232}
+@media(max-width:1000px){
+ #recoveryList .historyrow{grid-template-columns:32px minmax(0,1fr) 97px 91px 96px 121px;gap:9px;padding:12px}
+ #recoveryList .appicon{height:32px;width:32px}
+ .recoveryActions .mini{padding:0 8px}
+ .recoveryOverview{gap:10px}
+ .recoveryOverview>div+div{padding-left:14px}
+}

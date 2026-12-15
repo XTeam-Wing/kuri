@@ -76,18 +76,18 @@ func TestTaskHintRetainedOnlyForUnchangedCheckout(t *testing.T) {
 func TestBriefAndModelBoundary(t *testing.T) {
 	item := advice.Item{Name: "sensitive-name", Group: "worktree", Context: contextinfo.Context{Purpose: "未能确认任务用途"}, Branch: "private-branch", Path: "/private/repo", Risk: "keep", Action: "reveal"}
 	item = annotate(item, nil, time.Now())
-	brief := modelBrief(item)
+	brief := anonymize(item).Purpose
 	for _, forbidden := range []string{item.Name, item.Path, item.Branch} {
 		if strings.Contains(brief, forbidden) {
 			t.Fatalf("unexpected identifier in %s", brief)
 		}
 	}
 	for _, bad := range []string{"已确认可以删除。", "未能确认用途，建议删除。", "未能确认用途 <script>。", "未能确认任务用途，直接删。"} {
-		if acceptSentence(bad, item) {
+		if safeCloudText(bad) {
 			t.Errorf("accepted %s", bad)
 		}
 	}
-	if !acceptSentence("未能确认任务用途，尚未确认空闲，移动可能影响当前工作。", item) {
+	if !safeCloudText("未能确认任务用途，尚未确认空闲，移动可能影响当前工作。") {
 		t.Fatal("valid neutral summary rejected")
 	}
 }

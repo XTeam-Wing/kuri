@@ -33,9 +33,8 @@ import (
 //go:embed web
 var assets embed.FS
 
-// Refresh older snapshots even when recently written. They have no
-// distinction between keep advice and single-directory eligibility.
-const snapshotSchema = 5
+// Refresh pre-API snapshots and invalidate discontinued model results.
+const snapshotSchema = 6
 
 type snapshot struct {
 	CloudError string        `json:"cloudError,omitempty"`
@@ -97,11 +96,9 @@ func newApp(ctx context.Context, home, store string) *app {
 		instance.last = snapshot{}
 	}
 	for _, item := range instance.last.Items {
-		if item.Provider == "minimax" {
-			item.AI = withoutEstimates(item.AI)
-			if !safeCloudText(item.AI) {
-				item.AI, item.Provider, item.Method = "", "", ""
-			}
+		item.AI = withoutEstimates(item.AI)
+		if !cloudMatches(item, item) {
+			clearSummary(&item)
 		}
 		if (item.Action == "trash" || item.Branch != "") && item.Inode == 0 {
 			instance.last = snapshot{}
@@ -112,6 +109,10 @@ func newApp(ctx context.Context, home, store string) *app {
 	}
 	instance.last.Scanning = false
 	instance.last.Analyzing = false
+	if !knownProvider(instance.last.Model) {
+		instance.last.Model = ""
+		instance.last.CloudError = ""
+	}
 	readLocal(filepath.Join(store, "history.json"), &instance.history)
 	return instance
 }
@@ -152,6 +153,7 @@ func (instance *app) start() bool {
 	}
 	instance.aiRevision++
 	instance.last.Analyzing = false
+	instance.last.CloudError = ""
 	instance.generation++
 	instance.resetOrganizer()
 	instance.manual = nil
@@ -212,7 +214,6 @@ func (instance *app) start() bool {
 			instance.items = previous
 			instance.last.Error = "扫描已停止，已恢复上次结果"
 			instance.last.Docker = lastDocker
-			instance.queueSummaries()
 			return
 		}
 		instance.last.Docker = dock
@@ -235,9 +236,9 @@ func (instance *app) start() bool {
 			} else {
 				item.ManualAllowed = false
 			}
-			item.AI, item.Provider, item.Method = "", "", ""
-			if prev, ok := previous[id]; ok && (cloudMatches(prev, item) || (prev.Provider != "minimax" && prev.Fingerprint == item.Fingerprint && prev.Method != "" && prev.AI != "" && acceptSentence(prev.AI, item))) {
-				item.AI, item.Provider, item.Method = prev.AI, prev.Provider, prev.Method
+			clearSummary(&item)
+			if prev, ok := previous[id]; ok && cloudMatches(prev, item) {
+				item.AI, item.Provider, item.Method, item.AICache = prev.AI, prev.Provider, prev.Method, prev.AICache
 			}
 			instance.items[id] = item
 		}
@@ -248,7 +249,6 @@ func (instance *app) start() bool {
 		instance.last.Finished = time.Now().Unix()
 		instance.resetOrganizer()
 		instance.saveScan()
-		instance.queueSummaries()
 	}()
 	return true
 }
@@ -294,6 +294,7 @@ func (instance *app) state() state {
 }
 
 type request struct {
+	providerConfig
 	Name    string   `json:"name"`
 	IDs     []string `json:"ids"`
 	ID      string   `json:"id"`
@@ -312,8 +313,19 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 		http.NotFound(writer, req)
 		return
 	}
-	if req.Method == "GET" && req.URL.Path == "/api/state" {
-		reply(writer, 200, instance.state())
+	if req.Method == "GET" {
+		switch req.URL.Path {
+		case "/api/state":
+			reply(writer, 200, instance.state())
+		case "/api/recovery":
+			reply(writer, 200, instance.recovery())
+		case "/api/providers":
+			reply(writer, 200, providerPresets())
+		case "/api/provider/preferences":
+			reply(writer, 200, instance.preferences())
+		default:
+			http.NotFound(writer, req)
+		}
 		return
 	}
 	if req.Method != "POST" || req.Header.Get("Content-Type") != "application/json" {
@@ -329,9 +341,17 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 	}
 	var out any = map[string]bool{"ok": true}
 	var err error
+	if input.Provider == "" && (req.URL.Path == "/api/summarize" || req.URL.Path == "/api/review") {
+		reply(writer, 400, map[string]string{"error": "请先选择 API 服务"})
+		return
+	}
 	switch req.URL.Path {
+	case "/api/provider/preferences":
+		err = instance.savePreferences(input)
+	case "/api/provider/test":
+		err = instance.testProvider(req.Context(), input)
 	case "/api/analyze":
-		out, err = instance.analyzeItem(req.Context(), input.ID)
+		out, err = instance.analyzeTarget(req.Context(), input)
 	case "/api/manual/check":
 		out, err = instance.previewManual(req.Context(), input.ID)
 	case "/api/manual/move":
@@ -345,6 +365,8 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 		out, err = instance.openGroup(input.ID)
 	case "/api/organize/move":
 		out, err = instance.moveTemp(req.Context(), input, false)
+	case "/api/organize/insight":
+		out, err = instance.groupInsight(req.Context(), input)
 	case "/api/organize/analyze":
 		out, err = instance.analyzeTemp(req.Context(), input)
 	case "/api/organize/preview":
@@ -373,7 +395,11 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 	case "/api/docker":
 		err = instance.dockerRefresh(req.Context())
 	case "/api/reveal":
-		err = instance.reveal(input)
+		if input.Confirm == "recovery" {
+			err = instance.revealRecovery(input)
+		} else {
+			err = instance.reveal(input)
+		}
 	case "/api/trash":
 		out, err = instance.trash(req.Context(), input)
 	case "/api/restore":
@@ -396,7 +422,7 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 	case "/api/review":
 		out, err = instance.review(req.Context(), input)
 	case "/api/summarize":
-		err = instance.startCloud(input.Key, miniClient())
+		err = instance.startCloud(input.providerConfig, input.Key, cloudClient())
 	default:
 		http.NotFound(writer, req)
 		return
@@ -457,10 +483,6 @@ func main() {
 	url := "http://" + address + "/#" + service.token
 	if service.last.Schema != snapshotSchema || time.Now().Unix()-service.last.Finished > 600 {
 		service.start()
-	} else {
-		service.mu.Lock()
-		service.queueSummaries()
-		service.mu.Unlock()
 	}
 	if *web {
 		fmt.Println(url)

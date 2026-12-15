@@ -9,7 +9,6 @@ import (
 
 	"kuri/internal/activity"
 	"kuri/internal/advice"
-	"kuri/internal/localmodel"
 	"kuri/internal/tempfiles"
 )
 
@@ -173,87 +172,49 @@ func (g *organization) evidence(now int64) groupEvidence {
 	return e
 }
 
-// Keep all three suggestions factual and feasible. Qwen ranks the most
-// relevant one using aggregate observations only. A label never grants a
-// capability, and a missing model leaves the evidence visible on its own.
-func (g *organization) insight(now int64) localmodel.Input {
+// These explanations stay on the Mac. Group API calls use groupSignal only.
+func (g *organization) insight(now int64) string {
 	e := g.evidence(now)
-	choices := []string{}
-	var subject string
 	if g.Area == "code" {
-		subject = "项目目录"
-		switch {
-		case e.linked > 0:
+		if e.linked > 0 {
 			g.Reason = fmt.Sprintf("Git 确认有 %d 棵附加工作树，对应 %d 个不同提交。它们共用仓库历史，各自保留工作文件。", e.linked, e.heads)
-			if g.Dirty > 0 {
-				choices = append(choices, fmt.Sprintf("%d 棵有本地改动，先核对分支和未跟踪文件，保留尚未交付的成果。", g.Dirty))
+			switch {
+			case g.Dirty > 0:
+				return fmt.Sprintf("%d 棵有本地改动，先核对分支和未跟踪文件，保留尚未交付的成果。", g.Dirty)
+			case g.Artifacts > 0:
+				return fmt.Sprintf("可单独核对 %d 棵工作树里的产物，保留代码和分支。", g.Artifacts)
+			case g.Eligible > 0:
+				return fmt.Sprintf("%d 棵工作树通过初步核对。请先确认任务已完成，移动后分支仍保留。", g.Eligible)
+			case e.heads > 0 && e.heads < e.linked:
+				return "部分工作树指向相同提交，忽略项和本地成果仍可能不同。"
+			default:
+				return "并行开发可能产生多个工作副本。请按分支和任务用途核对，目录名称相似不足以认定重复。"
 			}
-			if g.Artifacts > 0 {
-				choices = append(choices, fmt.Sprintf("先看 %d 棵工作树里的独立产物，能保留代码和分支，只核对不再需要的文件。", g.Artifacts))
-			}
-			if g.Eligible > 0 {
-				choices = append(choices, fmt.Sprintf("优先核对已通过预检的 %d 棵工作树。先确认任务完成，再逐棵移走，保留分支。", g.Eligible))
-			}
-			if e.heads > 0 && e.heads < e.linked {
-				choices = append(choices, "部分工作树指向相同提交，先比对忽略项和分支。相同提交也可能留下不同的本地成果。")
-			}
-			choices = append(choices, "目录增多符合并行任务单独检出的特征。后续可统一放在工作树专用目录，任务结束时核对归档。",
-				"按分支和任务用途核对每棵工作树。目录名称相似不足以认定内容重复。",
-				"主仓库与工作树共享版本历史，移走工作目录前要先核对本地独有的文件。")
-		case g.Kind == "登记异常":
+		}
+		switch g.Kind {
+		case "登记异常":
 			g.Reason = "本地 Git 登记和目录标记无法相互验证，未归入其他项目。"
-		case g.Kind == "独立仓库":
+		case "独立仓库":
 			g.Reason = "这些仓库拥有各自的 Git 元数据，没有可核实的关联工作树。"
-		case g.Kind == "仓库工作树":
+		case "仓库工作树":
 			g.Reason = "此主仓库有工作树登记，但本层没有匹配的附加目录。"
 		default:
 			g.Reason = "顶层未找到 Git 标记，目录也可能包含未纳入版本管理的资料。"
 		}
-		choices = append(choices, "先核实项目归属和本地改动，不能凭目录名判断是否重复。", "缺少能证明副本可替代的证据，优先保留原目录。", "先核对项目用途与备份情况，再考虑是否需要整理。")
-	} else {
-		subject = g.Kind
-		g.Reason = fmt.Sprintf("%d 项在近一天有变动，%d 项已超过七天。", e.recent, e.old)
-		if g.Title != g.Kind {
-			g.Reason = "按共同名称前缀归组，无法确认创建程序。" + g.Reason
-		}
-		if g.Empty == 0 {
-			choices = append(choices, tempPerspectives(g.Kind)...)
-			if g.Manual != 0 {
-				choices = append(choices, fmt.Sprintf("%d 个目录可逐一决定是否移走。先看独占空间，确认任务成果另有保存后再核对目录名。", g.Manual))
-			}
-		}
-		if g.Empty > 0 {
-			g.Reason += fmt.Sprintf("有 %d 个空目录，整理它们主要减少目录数量。", g.Empty)
-			choices = append(choices, "这些空目录符合工具按任务建立临时工作区的模式。后续让任务在退出时回收自己创建的目录。", "空目录几乎不占数据空间。若要释放容量，优先看占用较大的构建和下载项。", "只核对已经结束的临时任务，同名模式不能证明目录已闲置。")
-		}
-		if e.scripts+e.web >= 4 || e.logs >= 5 {
-			g.Reason += fmt.Sprintf("其中脚本 %d 项，网页或结构化文件 %d 项，日志及输出 %d 项。", e.scripts, e.web, e.logs)
-		}
-		if e.scripts >= 3 && e.web >= 3 {
-			choices = append(choices, "脚本和网页或结构化文件集中出现，可能来自多轮任务。每次任务只建一个临时目录，结束时保留必要结果。")
-		}
-		if e.peak >= 5 {
-			g.Reason += fmt.Sprintf("最多有 %d 项在同一小时更新。", e.peak)
-			choices = append(choices, "多项集中在同一小时更新，可能属于同一批任务。先核对任务是否结束，避免打断仍在使用的流程。")
-		}
-		switch g.Kind {
-		case "构建产物", "测试产物":
-			choices = append(choices, "这组符合构建或测试产生中间文件的特征。先确认能够重跑，并保留需要回放的结果。")
-		case "下载缓存", "应用缓存":
-			choices = append(choices, "移走后可能需要重新下载或生成。优先核对旧版本，再检查是否依赖离线环境。")
-		case "日志":
-			choices = append(choices, "日志可能是排查问题的唯一依据，优先核对已结束任务的旧日志。")
-		case "系统保留", "受保护数据":
-			choices = append(choices, "这组可能含系统状态、脚本或项目资料，不能仅凭临时目录的位置认定可重建。")
-		}
-		if g.Active > 0 {
-			choices = append(choices, "发现仍被进程使用的项目，先在对应应用结束任务，之后再刷新归类。")
-		}
-		if g.Eligible > 0 {
-			choices = append(choices, fmt.Sprintf("先从 %d 个通过初步核对的项目中挑选。移动前还会复查占用和内容变化。", g.Eligible))
-		}
-		choices = append(choices, "临时目录里也可能有任务成果，先核对用途，再判断是否需要保留。", "最近修改时间不能代表最后使用时间。可按活跃状态排除仍在使用的项目。", "建议将每次任务的文件集中到单独的临时目录，任务完成时只回收自己创建的内容。")
+		return "先核实项目归属和本地改动，不能凭目录名判断是否重复。"
 	}
-	brief := fmt.Sprintf("%s共 %d 项，已登记 %d 棵工作树，%d 个不同提交，有改动 %d 项，活跃 %d 项，可核对 %d 项，含可核对产物 %d 棵。占用 %d MB，可核对独占 %d MB，产物独占 %d MB。空目录 %d 个，最近一天变动 %d 项，超过七天 %d 项，同一小时更新最多 %d 项。脚本 %d 项，网页或结构化文件 %d 项，压缩或安装包 %d 项，日志输出 %d 项。", subject, g.Count, e.linked, e.heads, g.Dirty, g.Active, g.Eligible, g.Artifacts, g.Size/1e6, g.Private/1e6, g.ArtifactBytes/1e6, g.Empty, e.recent, e.old, e.peak, e.scripts, e.web, e.packages, e.logs)
-	return localmodel.Input{ID: g.ID, Brief: brief, Choices: choices[:3]}
+	g.Reason = fmt.Sprintf("%d 项在近一天有变动，%d 项已超过七天。", e.recent, e.old)
+	if g.Title != g.Kind {
+		g.Reason = "按共同名称前缀归组，无法确认创建程序。" + g.Reason
+	}
+	if g.Empty > 0 {
+		g.Reason += fmt.Sprintf("有 %d 个空目录。", g.Empty)
+	}
+	if e.scripts+e.web >= 4 || e.logs >= 5 || e.packages >= 5 {
+		g.Reason += fmt.Sprintf("脚本 %d 项，网页或结构化文件 %d 项，日志 %d 项，压缩包与安装包 %d 项。", e.scripts, e.web, e.logs, e.packages)
+	}
+	if e.peak >= 5 {
+		g.Reason += fmt.Sprintf("最多有 %d 项在同一小时更新。", e.peak)
+	}
+	return tempHint(g.Kind)
 }

@@ -27,12 +27,12 @@ func TestCommonDenominator(t *testing.T) {
 		now.Items[n].Profile = "safe"
 	}
 	now.Items[0].Private = 80
-	now.Items[0].Provider, now.Items[0].AI = "qwen", "sample"
+	now.Items[0].Provider, now.Items[0].AI = "ark", "sample"
 	now.Items[1].Profile = "deep"
-	now.Items[1].Provider, now.Items[1].AI, now.Items[1].Method = "qwen", "sample", "extractive"
+	now.Items[1].Provider, now.Items[1].AI, now.Items[1].Method = "ark", "sample", "extractive"
 	now.Items[2].Profile = "blocked"
 	now.Items[2].Active = "private activity data"
-	now.Items[2].Provider, now.Items[2].AI = "apple", "protected"
+	now.Items[2].Provider, now.Items[2].AI = "codex", "protected"
 	now.Items[3].Profile = "manual"
 	now.Items[3].Modified++
 	now.Items[4].Action = "trash"
@@ -93,7 +93,7 @@ func TestConservativeExclusions(t *testing.T) {
 
 func TestCoverage(t *testing.T) {
 	s := snapshot{Items: []item{row("one", 30), row("two", 0), row("three", 0), row("four", 50), row("five", 1)}}
-	for i, provider := range []string{"qwen", "apple", "minimax", "local", "qwen"} {
+	for i, provider := range []string{"ark", "codex", "minimax", "local", "ark"} {
 		v := &s.Items[i]
 		v.Group, v.Profile, v.Risk, v.Action = "worktree", "manual", "review", "reveal"
 		v.AI, v.Provider = "private summary", provider
@@ -181,7 +181,7 @@ func TestCommandAndPrivacy(t *testing.T) {
 		return p
 	}
 	before := write("private-v1.json", `{"items":[{"id":"private-key","path":"/private-path","action":"trash","group":"cache","risk":"low","size":300,"private":200}]}`)
-	after := write("private-v2.json", `{"error":"private error","items":[{"id":"private-key","path":"/private-path","action":"trash","group":"cache","risk":"low","profile":"safe","size":300,"private":275,"branch":"private-branch","ai":"private text","provider":"apple","purpose":"private purpose","context":{"threads":2,"source":"private source"}}]}`)
+	after := write("private-v2.json", `{"error":"private error","items":[{"id":"private-key","path":"/private-path","action":"trash","group":"cache","risk":"low","profile":"safe","size":300,"private":275,"branch":"private-branch","ai":"private text","provider":"codex","purpose":"private purpose","context":{"threads":2,"source":"private source"}}]}`)
 	for _, args := range [][]string{{before, after}, {"-json", before, after}} {
 		var buf bytes.Buffer
 		if err := run(args, &buf); err != nil {
@@ -192,7 +192,7 @@ func TestCommandAndPrivacy(t *testing.T) {
 		}
 		if args[0] == "-json" {
 			var r report
-			if err := json.Unmarshal(buf.Bytes(), &r); err != nil || r.Common.Denominator.Bytes != 200 || r.Coverage.Apple != 1 || !r.SkippedV2.Warning {
+			if err := json.Unmarshal(buf.Bytes(), &r); err != nil || r.Common.Denominator.Bytes != 200 || r.Coverage.Services["codex"] != 1 || !r.SkippedV2.Warning {
 				t.Fatal("bad JSON output")
 			}
 		} else if !strings.Contains(buf.String(), "共同可重建样本") {

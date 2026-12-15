@@ -31,7 +31,6 @@ mkdir -p "$bin" "$contents/Resources" "$icons"
 
 plutil -lint assets/Info.plist
 cp -X assets/Info.plist "$contents/Info.plist"
-cp -X internal/localmodel/qwen.py "$contents/Resources/qwen.py"
 for size in 16 32 128 256 512; do
     retina=$((size*2))
     sips -s format png -z "$size" "$size" assets/icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
@@ -45,18 +44,15 @@ export CC="$(xcrun --sdk macosx --find clang)"
 export CGO_ENABLED=1 GOOS=darwin GOARCH="$arch"
 export CGO_CFLAGS="-O2 -arch $cpu -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
 export CGO_LDFLAGS="-arch $cpu -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET"
-xcrun --sdk macosx swiftc -parse-as-library -O -target "$cpu-apple-macosx$MACOSX_DEPLOYMENT_TARGET" \
-    internal/localmodel/KuriLocalModel.swift -o "$bin/KuriLocalModel"
 go build -buildvcs=false -trimpath -ldflags="-s -w -linkmode=external" -o "$bin/Kuri" .
 
-for file in "$bin/Kuri" "$bin/KuriLocalModel"; do
+for file in "$bin/Kuri"; do
     [[ $(lipo -archs "$file") == "$cpu" ]] || { echo "Unexpected architecture: $file" >&2; exit 1; }
     otool -l "$file" | awk -v version="$MACOSX_DEPLOYMENT_TARGET" '
         $1 == "minos" && $2 == version { ok=1 }
         END {exit !ok}
     ' || { echo "Unexpected minimum macOS version: $file" >&2; exit 1; }
 done
-codesign --force --sign - --timestamp=none "$bin/KuriLocalModel"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 

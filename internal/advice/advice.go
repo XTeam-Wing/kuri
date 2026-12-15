@@ -41,7 +41,7 @@ type Item struct {
 	Source        string              `json:"source,omitempty"`
 	AI            string              `json:"ai,omitempty"`
 	Provider      string              `json:"provider,omitempty"`
-	Fingerprint   string              `json:"fingerprint,omitempty"`
+	AICache       string              `json:"aiCache,omitempty"`
 	ID            string              `json:"id"`
 	Name          string              `json:"name"`
 	Path          string              `json:"path"`

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"kuri/internal/advice"
 )
@@ -18,7 +17,7 @@ func analyzeFixture(t *testing.T, instance *app, item advice.Item) itemAnalysis 
 	t.Helper()
 	t.Setenv("HOME", instance.home)
 	prev := instance.items[item.ID]
-	raw, err := instance.analyzeItem(t.Context(), item.ID)
+	raw, err := instance.analyzeTarget(t.Context(), request{ID: item.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +25,7 @@ func analyzeFixture(t *testing.T, instance *app, item advice.Item) itemAnalysis 
 		t.Fatal("read-only analysis modified cleanup state")
 	}
 	result := raw.(itemAnalysis)
-	if result.Provider != "rules" || result.Method != "rules" || !strings.Contains(result.Warning, "规则") || result.AI == "" {
+	if result.Provider != "rules" || result.Method != "rules" || result.AI == "" {
 		t.Fatalf("missing offline fallback %+v", result)
 	}
 	data, err := json.Marshal(result)
@@ -56,12 +55,12 @@ func TestItemAnalysisLiveAndRestricted(t *testing.T) {
 	if view.Files != 2 || view.Size <= item.Size || len(view.Parts) != 1 || view.Parts[0].Name != "first" || view.Parts[0].Size <= 0 || !strings.Contains(view.Warning, "上次扫描不同") {
 		t.Fatalf("live measurement missing %+v", view)
 	}
-	if _, err := instance.analyzeItem(t.Context(), "unknown"); !errors.Is(err, staleAnalysis) {
+	if _, err := instance.analyzeTarget(t.Context(), request{ID: "unknown"}); !errors.Is(err, staleAnalysis) {
 		t.Fatal("unknown item")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := instance.analyzeItem(ctx, item.ID); !errors.Is(err, context.Canceled) {
+	if _, err := instance.analyzeTarget(ctx, request{ID: item.ID}); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancellation")
 	}
 	if err := os.Rename(item.Path, item.Path+".moved"); err != nil {
@@ -70,7 +69,7 @@ func TestItemAnalysisLiveAndRestricted(t *testing.T) {
 	if err := os.Symlink(item.Path+".moved", item.Path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := instance.analyzeItem(t.Context(), item.ID); !errors.Is(err, staleAnalysis) {
+	if _, err := instance.analyzeTarget(t.Context(), request{ID: item.ID}); !errors.Is(err, staleAnalysis) {
 		t.Fatal("followed replaced path")
 	}
 }
@@ -80,7 +79,7 @@ func TestItemAnalysisModelAndRuntime(t *testing.T) {
 	t.Setenv("HOME", instance.home)
 	model := filepath.Join(instance.home, ".cache/modelscope/models")
 	runtime := filepath.Join(instance.home, ".cache/codex-runtimes")
-	for _, p := range []string{filepath.Join(model, "Qwen--Qwen2.5-0.5B-Instruct/snapshots/master/model.safetensors"), filepath.Join(runtime, "env/fixture")} {
+	for _, p := range []string{filepath.Join(model, "Example--Base/snapshots/master/model.safetensors"), filepath.Join(runtime, "env/fixture")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +99,7 @@ func TestItemAnalysisModelAndRuntime(t *testing.T) {
 		switch item.Path {
 		case model:
 			got := analyzeFixture(t, instance, item)
-			if !strings.Contains(got.Purpose, "Qwen") || !strings.Contains(got.Impact, "离线总结") || !strings.Contains(got.Impact, "失效") {
+			if !strings.Contains(got.Purpose, "模型库") || !strings.Contains(got.Impact, "无需任何本地模型") {
 				t.Fatal("missing model dependency")
 			}
 			count++
@@ -135,10 +134,9 @@ func TestAnalysisModelBoundary(t *testing.T) {
 		item := advice.Item{ID: secret, Name: secret, Path: "/" + secret, Group: group, Branch: secret, Purpose: secret, Reason: secret}
 		item.Context.Purpose = secret
 		item.Parts[0].Name = secret
-		view := itemAnalysis{Purpose: secret, Impact: secret, Reason: secret, Active: secret, Warning: secret, Parts: []advice.Part{{Name: secret, Size: 77}}, Size: 90}
-		req := analysisRequest(item, view, anonymousPurpose(item), time.Now())
+		req := anonymize(item)
 		wire, err := json.Marshal(req)
-		if err != nil || len(req.Choices) != 3 || strings.Contains(string(wire), secret) || strings.Contains(string(wire), "/") {
+		if err != nil || strings.Contains(string(wire), secret) || strings.Contains(string(wire), "/") {
 			t.Fatalf("raw item reached model for %s", group)
 		}
 	}

@@ -291,7 +291,7 @@ footer .pick{margin-left:7px}
 .modelOptions button:hover{background:#373643;border-color:#817497}
 .modelOptions b{font-weight:540;overflow-wrap:anywhere}
 .modelOptions small{display:block;color:#afb1c4;font-size:12px;margin-top:5px}
-.modelOptions small.modelDependency{color:#dabfff}
+
 .modelOptions button.allModels{margin-top:8px;background:#352b2a;border-color:#604437;color:#ffc795}
 .modelOptions button.allModels:hover{background:#49322b}
 #modalFoot button.gold:disabled{background:#373943;color:#a7a8b9;opacity:1;box-shadow:none}
@@ -389,3 +389,8 @@ label.fileLine strong{padding-left:25px}
 #modal.artifactModal{width:96vw}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+#cleanupRoutes{display:grid;gap:5px;margin:14px 0}
+#cleanupRoutes button{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;padding:12px 14px;background:#2b2d36;border:1px solid #383a45;border-radius:10px;font-size:13px}
+#cleanupRoutes button:hover{background:#363744;border-color:#746386}
+#cleanupRoutes span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px;color:#ffc38f}

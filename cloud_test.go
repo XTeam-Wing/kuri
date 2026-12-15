@@ -20,7 +20,7 @@ func TestPaidSummariesStayAnonymous(t *testing.T) {
 	instance := newApp(t.Context(), home, home)
 	var calls atomic.Int32
 	for _, id := range []string{"private-id", "private-id-copy"} {
-		instance.items[id] = advice.Item{ID: id, Path: home + "/private-path", Name: "Go 构建缓存", Group: "cache", Size: 11e9, Private: 2e9, Branch: "private-branch", Purpose: "private-purpose", AI: "本机说明。", Method: "generated", Provider: "qwen", Profile: "blocked", Active: "private-active", Risk: "keep"}
+		instance.items[id] = advice.Item{ID: id, Path: home + "/private-path", Name: "Go 构建缓存", Group: "cache", Size: 11e9, Private: 2e9, Branch: "private-branch", Purpose: "private-purpose", AI: "本机说明。", Method: "generated", Provider: "deepseek", Profile: "blocked", Active: "private-active", Risk: "keep"}
 	}
 	client := &http.Client{Transport: reviewTransport(func(req *http.Request) (*http.Response, error) {
 		calls.Add(1)
@@ -39,7 +39,7 @@ func TestPaidSummariesStayAnonymous(t *testing.T) {
 		return reviewResponse(200, string(response)), nil
 	})}
 	for range 2 {
-		if err := instance.startCloud(key, client); err != nil {
+		if err := instance.startCloud(providerConfig{Provider: "minimax"}, key, client); err != nil {
 			t.Fatal(err)
 		}
 		instance.reviewLock.Lock()
@@ -79,7 +79,7 @@ func TestUnsafeBatchTextRejected(t *testing.T) {
 	client := &http.Client{Transport: reviewTransport(func(*http.Request) (*http.Response, error) {
 		return reviewResponse(200, `{"output_text":"[{\"用途\":\"其他\",\"摘要\":\"这项缓存会再生成。\"}]"}`), nil
 	})}
-	rows, err := miniBatch(t.Context(), "fake-key", client, []signal{req})
+	rows, err := cloudBatch(t.Context(), providerConfig{Provider: "minimax"}, "fake-key", client, []signal{req})
 	if err != nil || len(rows) != 1 || rows[0] != "" {
 		t.Fatal("mismatched category accepted")
 	}
@@ -111,17 +111,17 @@ func TestSummaryCacheBoundaries(t *testing.T) {
 func TestBatchFailureFallsBack(t *testing.T) {
 	home := t.TempDir()
 	instance := newApp(t.Context(), home, home)
-	instance.items["item"] = advice.Item{ID: "item", Size: 10, Private: 9, Purpose: "本机", AI: "本机数据说明。", Provider: "qwen"}
+	instance.items["item"] = advice.Item{ID: "item", Size: 10, Private: 9, Purpose: "本机", AI: "本机数据说明。", Provider: "deepseek"}
 	client := &http.Client{Timeout: time.Second, Transport: reviewTransport(func(*http.Request) (*http.Response, error) {
 		return reviewResponse(429, "untrusted private message"), nil
 	})}
-	if err := instance.startCloud("fake-key", client); err != nil {
+	if err := instance.startCloud(providerConfig{Provider: "minimax"}, "fake-key", client); err != nil {
 		t.Fatal(err)
 	}
 	instance.reviewLock.Lock()
 	instance.reviewLock.Unlock()
 	current := instance.state()
-	if current.CloudError == "" || strings.Contains(current.CloudError, "private") || current.Items[0].Provider != "qwen" || current.Analyzing {
+	if current.CloudError == "" || strings.Contains(current.CloudError, "private") || current.Items[0].Provider != "deepseek" || current.Analyzing {
 		t.Fatal("no fallback")
 	}
 }
@@ -131,7 +131,7 @@ func TestBatchTimeoutDoesNotBlockOthers(t *testing.T) {
 	a := newApp(t.Context(), home, home)
 	names := []string{"Go 构建缓存", "Go 静态检查缓存", "Go 导入索引", "Trivy 数据库缓存", "模型", "应用更新包", "软件包索引", "浏览器扩展安装包", "图形缓存", "诊断日志", "代码缓存", "项目缓存", "预编译包缓存"}
 	for _, name := range names {
-		a.items[name] = advice.Item{ID: name, Group: "cache", Name: name, Purpose: "本机", Size: 10, Private: 9, AI: "本机数据说明。", Provider: "qwen"}
+		a.items[name] = advice.Item{ID: name, Group: "cache", Name: name, Purpose: "本机", Size: 10, Private: 9, AI: "本机数据说明。", Provider: "deepseek"}
 	}
 	var calls, active, peak atomic.Int32
 	both := make(chan struct{})
@@ -166,7 +166,7 @@ func TestBatchTimeoutDoesNotBlockOthers(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"output_text": string(text)})
 		return reviewResponse(200, string(b)), nil
 	})}
-	if err := a.startCloud("fixture-key", client); err != nil {
+	if err := a.startCloud(providerConfig{Provider: "minimax"}, "fixture-key", client); err != nil {
 		t.Fatal(err)
 	}
 	a.reviewLock.Lock()
