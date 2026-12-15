@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestLostOrChangedRoot(t *testing.T) {
@@ -89,17 +90,26 @@ func TestLiveDirectoryChanges(t *testing.T) {
 	}
 	check := func(expected ...string) {
 		t.Helper()
-		dirty, full := w.StartBatch()
-		if full {
-			t.Fatal("unexpected full scan")
-		}
-		for _, p := range expected {
-			if !slices.Contains(dirty, p) {
-				t.Fatalf("missing %s in %v", p, dirty)
+		// The kernel may deliver a just-completed write after FlushSync,
+		// and the two names of a rename can arrive in different batches.
+		deadline := time.Now().Add(2 * time.Second)
+		var seen []string
+		for {
+			dirty, full := w.StartBatch()
+			if full {
+				t.Fatal("unexpected full scan")
 			}
-		}
-		if slices.Contains(dirty, home) {
-			t.Fatal("invalidated entire home")
+			if slices.Contains(dirty, home) {
+				t.Fatal("invalidated entire home")
+			}
+			seen = append(seen, dirty...)
+			missing := slices.IndexFunc(expected, func(p string) bool { return !slices.Contains(seen, p) })
+			if missing < 0 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("missing %s in %v", expected[missing], seen)
+			}
 		}
 	}
 	file := filepath.Join(deep, "sample.txt")

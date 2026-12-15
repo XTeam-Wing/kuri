@@ -100,6 +100,9 @@ func newApp(ctx context.Context, home, store string) *app {
 			item = annotate(item, time.Now())
 			item.ManualAllowed = advice.ManualAllowedAt(home, item)
 		}
+		if item.Group == "worktree" && item.TreeCheck == "ignored" {
+			item.Reason = strings.ReplaceAll(item.Reason, "已阻止整树移动", "删除整树会一并移除")
+		}
 		item.AI = withoutEstimates(item.AI)
 		if !cloudMatches(item, item) {
 			clearSummary(&item)
@@ -296,6 +299,7 @@ type request struct {
 	providerConfig
 	Name    string   `json:"name"`
 	IDs     []string `json:"ids"`
+	AutoIDs []string `json:"autoIDs,omitempty"`
 	ID      string   `json:"id"`
 	Path    string   `json:"path"`
 	Confirm string   `json:"confirm"`
@@ -332,9 +336,14 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 	var input request
-	dec := json.NewDecoder(http.MaxBytesReader(writer, req.Body, 32768))
+	forceRoute := req.URL.Path == "/api/force/plan" || req.URL.Path == "/api/force/delete"
+	limit := int64(32768)
+	if forceRoute {
+		limit = 65536
+	} // up to 512 scan IDs plus 1000 single-item IDs
+	dec := json.NewDecoder(http.MaxBytesReader(writer, req.Body, limit))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF {
+	if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF || !forceRoute && len(input.AutoIDs) > 0 {
 		reply(writer, 400, map[string]string{"error": "参数不完整"})
 		return
 	}

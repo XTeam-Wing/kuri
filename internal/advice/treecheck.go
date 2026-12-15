@@ -38,10 +38,10 @@ func assessTree(ctx context.Context, home string, i *Item, detail scan.Entry) (T
 		}
 	case review.Count > len(review.Ignored):
 		i.TreeCheck = "ignored"
-		i.Reason += fmt.Sprintf("共 %d 个忽略项，超过预览上限，已阻止整树移动。", review.Count)
+		i.Reason += fmt.Sprintf("共 %d 个忽略项，超过预览上限，删除整树会移除全部忽略项。", review.Count)
 	default:
 		i.TreeCheck = "ignored"
-		i.Reason += fmt.Sprintf("共 %d 个忽略项，部分无法确认可重建，已阻止整树移动。", review.Count)
+		i.Reason += fmt.Sprintf("共 %d 个忽略项，部分无法确认可重建，删除整树会一并移除。", review.Count)
 	}
 	return review, main, nil
 }

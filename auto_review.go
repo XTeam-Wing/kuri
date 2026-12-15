@@ -173,8 +173,16 @@ func (v *autoReview) add(row autoCandidate, item advice.Item, metric signal, now
 	v.Rows = append(v.Rows, row)
 }
 
-func readOnlyRow(i advice.Item) autoCandidate {
+// A manual row can request a separate force preview by scan ID. It never
+// enters autoPlan.sources or accepts an AI preselection.
+func manualRow(i advice.Item) autoCandidate {
 	r := autoCandidate{ID: "view-" + i.ID, ItemID: i.ID, Kind: "protected", Tag: i.Group, Name: i.Name, Path: i.Path, Owner: itemOwner(i), Size: i.Size, Private: i.Private, Modified: i.Modified, Purpose: i.Purpose, Reason: i.Reason, Impact: i.Impact}
+	switch i.Group {
+	case "worktree", "cache", "ai", "deps":
+		r.Force = i.ID != "" && i.Path != "" && i.Inode != 0
+	case "docker":
+		r.Force = dockerVolumePurpose(i) != "" && i.VolumeCreated > 0
+	}
 	switch {
 	case i.Group == "docker":
 		// Engine usage is a separate accounting domain. The host folder is
@@ -186,14 +194,20 @@ func readOnlyRow(i advice.Item) autoCandidate {
 		if i.Source != "" {
 			r.Reason = i.Source + "。" + r.Reason
 		}
-	case i.Active != "":
-		r.Reason = i.Active
 	case i.Group == "worktree":
 		r.Reason = fmt.Sprintf("本地改动 %d 项，未跟踪 %d 项。%s", i.Changed, i.Untracked, i.Reason)
+		if i.Active != "" {
+			r.Reason += " " + i.Active
+		}
+		if i.Ignored > 0 {
+			r.Impact = "整树删除包含忽略项，主仓库和分支保留。"
+		}
+	case i.Active != "":
+		r.Reason = i.Active
 	case autoCache(i):
-		r.Reason = "未通过本次永久删除检查，保留。" + i.Reason
+		r.Reason = "不自动预选，手动删除将移除整个目录。" + i.Reason
 	case i.ManualAllowed:
-		r.Reason = "整体移除需单独核对目录名。" + i.Reason
+		r.Reason = "手动删除会移除整个目录。" + i.Reason
 	}
 	return r
 }
@@ -245,7 +259,7 @@ func (a *app) prepareReview(ctx context.Context) (*autoReview, error) {
 	}
 	v := &autoReview{Ticket: p.Ticket, Expires: p.Expires, Warning: p.Warning, Rows: []autoCandidate{}, bySignal: map[autoEvidence][]int{}}
 	if p.Omitted > 0 {
-		v.Warning += fmt.Sprintf("已跳过 %d 个受保护、重复、超限或无法完整核实的项目。", p.Omitted)
+		v.Warning += fmt.Sprintf("有 %d 项未进入常规清单，含重复或需单独核对的项目。", p.Omitted)
 	}
 	now := time.Now()
 	labelArtifactBatches(p.Items, now)
@@ -282,10 +296,10 @@ func (a *app) prepareReview(ctx context.Context) (*autoReview, error) {
 		if reason := p.blocked[item.ID]; reason != "" {
 			item.Active = reason
 		}
-		if included[item.ID] || item.Size <= 0 || (item.Size < 100_000_000 && item.Group != "docker" && !item.ManualAllowed && p.blocked[item.ID] == "") {
+		if included[item.ID] || item.Size <= 0 || (item.Size < 100_000_000 && item.Group != "worktree" && item.Group != "docker" && !item.ManualAllowed && p.blocked[item.ID] == "") {
 			continue
 		}
-		v.add(readOnlyRow(item), item, anonymize(item), now)
+		v.add(manualRow(item), item, anonymize(item), now)
 	}
 	if a.organizer != nil {
 		for _, g := range a.organizer.groups {

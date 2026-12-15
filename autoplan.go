@@ -28,6 +28,7 @@ var staleAuto = errors.New("清单或选择已变化，请重新生成并核对"
 // Only these fields leave the server. Explanations, selection defaults and
 // any other display changes on the returned copy cannot grant permissions.
 type autoCandidate struct {
+	Force    bool   `json:"force,omitempty"`
 	batch    string // closed context label, never a path or name
 	ID       string `json:"id"`
 	ItemID   string `json:"itemID"`
@@ -62,6 +63,7 @@ type autoPlan struct {
 // A source holds the original metadata, including the private artifact
 // binding or temporary file stamp that a JSON request cannot reconstruct.
 type autoSource struct {
+	id    string
 	item  *advice.Item
 	file  *advice.Artifact
 	temp  *tempfiles.Entry
@@ -156,6 +158,7 @@ func (p *autoPlan) build(sources []autoSource) {
 		r.ID = base64.RawURLEncoding.EncodeToString(nonce[:])
 		seen[obj], parents[path] = true, true
 		counts[r.Kind]++
+		r.source.id = r.ID
 		p.sources[r.ID] = r.source
 		p.Items = append(p.Items, r.autoCandidate)
 	}
@@ -259,25 +262,40 @@ func (a *app) previewAuto(ctx context.Context) (*autoPlan, error) {
 func (a *app) selectAuto(q request) ([]autoSource, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	p := a.autoPlan
-	if p == nil || q.Confirm == "" || q.Confirm != p.Ticket || p.revision != a.generation || time.Now().Unix() >= p.Expires ||
-		a.last.Scanning || a.busy || q.Path != "" || q.Name != "permanent" || q.ID != "" || q.Key != "" || q.providerConfig != (providerConfig{}) ||
-		len(q.IDs) == 0 || len(q.IDs) > len(p.Items) {
+	if q.Path != "" || q.Name != "permanent" || q.ID != "" || q.Key != "" || q.providerConfig != (providerConfig{}) || len(q.AutoIDs) != 0 {
 		return nil, staleAuto
 	}
-	wanted := make(map[string]bool, len(q.IDs))
-	for _, id := range q.IDs {
+	selection, err := a.resolveAutoLocked(q.Confirm, q.IDs)
+	if err != nil {
+		return nil, err
+	}
+	a.startPermanentLocked(q.Confirm)
+	return selection, nil
+}
+
+// Both ordinary and mixed confirmations must resolve opaque IDs against
+// the original review. Inspection alone never consumes or widens the ticket.
+func (a *app) resolveAutoLocked(ticket string, ids []string) ([]autoSource, error) {
+	p := a.autoPlan
+	if !a.validAuto(ticket) || len(ids) == 0 || len(ids) > len(p.Items) {
+		return nil, staleAuto
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
 		if _, ok := p.sources[id]; !ok || wanted[id] {
 			return nil, staleAuto
 		}
 		wanted[id] = true
 	}
-	selection := make([]autoSource, 0, len(q.IDs))
+	selection := make([]autoSource, 0, len(ids))
 	for _, c := range p.Items {
 		if !wanted[c.ID] {
 			continue
 		}
 		s := p.sources[c.ID]
+		if s.id != c.ID {
+			return nil, staleAuto
+		}
 		if e := s.temp; e != nil {
 			if a.organizer == nil || a.organizer.state.Scanning || a.tempRoots == nil {
 				return nil, staleAuto
@@ -295,39 +313,65 @@ func (a *app) selectAuto(q request) ([]autoSource, error) {
 		}
 		selection = append(selection, s)
 	}
-	if len(selection) != len(q.IDs) {
+	if len(selection) != len(ids) {
 		return nil, staleAuto
 	}
-	a.autoPlan, a.pending, a.artifactPlan, a.manual = nil, nil, nil, nil
-	a.resetOrganizer()
-	a.busy = true
-	a.artifactRun = artifactProgress{ticket: p.Ticket}
 	return selection, nil
 }
 
+func (a *app) startPermanentLocked(ticket string) {
+	a.forcePlan, a.pending, a.artifactPlan, a.manual = nil, nil, nil, nil
+	a.resetOrganizer()
+	a.busy = true
+	a.artifactRun = artifactProgress{ticket: ticket}
+}
+
 func (a *app) moveAuto(ctx context.Context, q request) (outcome, error) {
-	result := outcome{Failed: []string{}}
 	selection, err := a.selectAuto(q)
 	if err != nil {
-		return result, err
+		return outcome{Failed: []string{}}, err
 	}
+	return a.executePermanent(ctx, nil, selection), nil
+}
+
+// Run the complete confirmed list under one progress ticket, one stop
+// flag and one release. Automatic targets never enter the force path.
+func (a *app) executePermanent(ctx context.Context, manual []forceTarget, ordinary []autoSource) outcome {
 	defer a.release()
+	result := outcome{Failed: []string{}}
 	var roots []tempfiles.Root
-	for n, s := range selection {
+	total := len(manual) + len(ordinary)
+	for n := range total {
 		a.mu.Lock()
 		a.artifactRun.Checked, a.artifactRun.Moved = n, result.Moved
 		stop := a.artifactRun.Stopping
 		a.mu.Unlock()
 		if stop || ctx.Err() != nil {
-			result.Failed = append(result.Failed, fmt.Sprintf("已停止，剩余 %d 项未处理。", len(selection)-n))
+			result.Failed = append(result.Failed, fmt.Sprintf("已停止，剩余 %d 项未处理。", total-n))
 			break
 		}
-		if s.temp != nil && roots == nil {
-			roots = a.tempRoots()
+		var rec receipt
+		var err error
+		var item *advice.Item
+		var name string
+		if n < len(manual) {
+			t := manual[n]
+			item, name = &t.item, t.item.Name
+			rec, err = a.removeForceTarget(ctx, t)
+		} else {
+			if len(manual) > 0 && result.Moved == 0 {
+				result.Failed = append(result.Failed, fmt.Sprintf("强制删除项目均未完成，已停止后续 %d 个常规项目。", len(ordinary)))
+				break
+			}
+			s := ordinary[n-len(manual)]
+			if s.temp != nil && roots == nil {
+				roots = a.tempRoots()
+			}
+			item, name = s.item, s.candidate().Name
+			rec, err = a.deleteAutoSource(ctx, s, roots)
 		}
-		rec, err := a.deleteAutoSource(ctx, s, roots)
 		if err != nil {
-			result.Failed = append(result.Failed, s.candidate().Name+" · "+err.Error())
+			result.Failed = append(result.Failed, name+" · "+err.Error())
 			if errors.Is(err, errDeletePartial) {
 				a.mu.Lock()
 				a.last.Finished = 0
@@ -338,21 +382,34 @@ func (a *app) moveAuto(ctx context.Context, q request) (outcome, error) {
 			continue
 		}
 		result.Moved++
-		a.mu.Lock()
-		a.history = append([]receipt{rec}, a.history...)
-		err = a.persist("history.json", a.history)
-		if s.item != nil {
-			if _, ok := a.items[s.item.ID]; ok {
-				delete(a.items, s.item.ID)
-				a.last.Finished = 0
-				a.saveScan()
-			}
-		}
-		a.mu.Unlock()
-		if err != nil {
+		if err := a.recordPermanent(item, rec); err != nil {
 			result.Failed = append(result.Failed, "已永久删除，但记录未保存，已停止后续清理。")
 			break
 		}
 	}
-	return result, nil
+	return result
+}
+
+func (a *app) recordPermanent(item *advice.Item, rec receipt) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.history = append([]receipt{rec}, a.history...)
+	err := a.persist("history.json", a.history)
+	if item != nil {
+		if _, ok := a.items[item.ID]; ok {
+			delete(a.items, item.ID)
+			if item.Group == "docker" {
+				a.dockerAt = time.Time{}
+			} else if !rec.Artifact {
+				for id, child := range a.items {
+					if child.Group != "docker" && strings.HasPrefix(child.Path, item.Path+"/") {
+						delete(a.items, id)
+					}
+				}
+			}
+			a.last.Finished = 0
+			a.saveScan()
+		}
+	}
+	return err
 }

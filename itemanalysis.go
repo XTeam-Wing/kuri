@@ -144,7 +144,7 @@ func (a *app) analyzeTarget(ctx context.Context, q request) (any, error) {
 	if view.Active != "" {
 		item.Active = view.Active
 	}
-	row := readOnlyRow(item)
+	row := manualRow(item)
 	if autoCache(item) && view.Active == "" {
 		row.Kind = "cache"
 	}

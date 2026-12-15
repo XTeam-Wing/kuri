@@ -2,7 +2,7 @@
 window.kuriAuto=(()=>{
  const max=1000, chunk=40;
  const root=()=>document.getElementById('autoPage');
- const labels={all:'全部',yes:'推荐清理',maybe:'需复核',hold:'仅分析',picked:'已选'};
+ const labels={all:'全部',yes:'推荐清理',maybe:'需复核',manual:'手动删除',hold:'仅分析',picked:'已选'};
  const icons={cache:'cache',artifact:'git',temp:'folder',protected:'guard'};
  const kinds={cache:'缓存',artifact:'工作树产物',temp:'临时项',protected:'受保护'};
  const headings={scanning:'正在扫描',analyzing:'正在分析',ready:'待审核清单',moving:'正在永久删除',done:'处理结果',error:'未能完成'};
@@ -11,6 +11,7 @@ window.kuriAuto=(()=>{
  const n=x=>Number(x||0).toLocaleString('zh-CN');
  const total=(items,key='private')=>items.reduce((s,r)=>s+Math.max(0,Number(r[key])||0),0);
  function rank(r){
+  if(r.kind==='protected'&&r.force===true&&r.itemID&&canForce(rowsByID.get(r.itemID)))return 'manual';
   if(!['cache','artifact','temp'].includes(r.kind)||!r.id||!r.path)return 'hold';
   // An explicit server recommendation is required. Logs and other work
   // products are never preselected, regardless of any AI description.
@@ -19,10 +20,13 @@ window.kuriAuto=(()=>{
   if(r.kind==='temp'&&!['应用缓存','构建产物'].includes(r.tag))return 'maybe';
   return 'yes'
  }
- const order={yes:0,maybe:1,hold:2};
+ const order={yes:0,maybe:1,manual:2,hold:3};
  const checked=new Set(),expanded=new Set();
  let plan={},groups=[],all=[],tab='all',filter='',shown=chunk,ready=false,locked=false;
  const selectedRows=()=>all.filter(r=>checked.has(r.id)&&rank(r)!=='hold');
+ // Whole directories are an explicit selection, separate from the
+ // ordinary select-all action. In the manual tab users can batch-select them.
+ const bulkRows=()=>groups.flatMap(g=>g.items).filter(r=>rank(r)!=='hold'&&(rank(r)!=='manual'||tab==='manual'||tab==='picked'));
  const add=(group)=>group.items.filter(r=>checked.has(r.id));
  function commonFolder(rows){
   let parts=(rows[0].path||'').split('/').slice(0,-1);
@@ -85,7 +89,7 @@ window.kuriAuto=(()=>{
   const canReview=all.filter(r=>rank(r)==='maybe'&&!checked.has(r.id)).length;
   const ai=all.filter(r=>r.ai&&r.provider&&r.provider!=='rules').length;
   const value=phase==='done'?n(moved)+' <small>项已永久删除</small>':phase==='error'||phase==='scanning'&&!completed?'—':progress?
-   n(completed)+' <small>'+(count?' / '+n(count):'项')+'</small>':size(total(picks)).replace(' ',' <small>')+'</small>';
+   n(completed)+' <small>'+(count?' / '+n(count):'项')+'</small>':size(uniqueBytes(picks)).replace(' ',' <small>')+'</small>';
   const note=ready?'已选 '+n(picks.length)+' 项'+(canReview?' · 另有 '+n(canReview)+' 项需复核':' · 确认后永久删除'):
    phase==='done'?(failed?.length?'未完成 '+n(failed.length)+' 条 · 请核对下方原因':'已删除项无法恢复'):
    phase==='moving'?'已删除 '+n(moved)+' 项 · 完成当前项后可停止':'审核并确认后才会永久删除';
@@ -101,23 +105,24 @@ window.kuriAuto=(()=>{
    '<span class="au-mode">'+ico(ai?'spark':'guard')+modelNote+'</span>')
  }
  function paintTools(){
-  const counts={all:all.length,yes:0,maybe:0,hold:0,picked:checked.size};
+  const counts={all:all.length,yes:0,maybe:0,manual:0,hold:0,picked:checked.size};
   for(const r of all)counts[rank(r)]++;
   render('auTabs',Object.keys(labels).filter(k=>ready||k!=='picked').map(k=>
    '<button data-filter="'+k+'" aria-pressed="'+(tab===k)+'">'+labels[k]+' <span>'+n(counts[k])+'</span></button>').join(''));
   const manual=selectedRows().filter(r=>rank(r)==='maybe').length;
+  const forced=selectedRows().filter(r=>rank(r)==='manual').length;
   paintShortcuts();
   const notice='<span class="au-warning">'+ico('info')+'确认后永久删除</span>';
-  const available=groups.flatMap(g=>g.items).filter(r=>rank(r)!=='hold');
+  const available=bulkRows();
   const full=available.length>0&&available.every(r=>checked.has(r.id));
-  const pick=action('all',(full?'取消全选':'全选可清理项')+' · '+n(available.length),'','link au-select-all',!available.length||locked)+
+  const pick=action('all',(full?'取消全选':tab==='manual'?'全选手动项':tab==='all'&&counts.manual?'全选常规项':'全选可清理项')+' · '+n(available.length),'','link au-select-all',!available.length||locked)+
    (counts.yes?action('recommend','仅选推荐','','link',locked):'')+action('clear','清空选择','','link',!checked.size||locked);
-  const selected='<span class="au-sel">已选 <b>'+n(checked.size)+'</b> 项'+(manual?' · 含 '+n(manual)+' 项需复核':'')+'</span>';
+  const selected='<span class="au-sel">已选 <b>'+n(checked.size)+'</b> 项'+(forced?' · 含 '+n(forced)+' 项强删':manual?' · 含 '+n(manual)+' 项需复核':'')+'</span>';
 
   const note=plan.phase==='done'||plan.phase==='error'?'已删除的项目未经过废纸篓，无法恢复。':
    plan.phase==='moving'?'可停止后续操作，已经删除的项目无法恢复。':'此阶段只分析，不删除。确认后所选项目会永久删除，无法恢复。';
-  render('auFoot',ready?pick+notice+'<span class="spacer"></span>'+selected+'<span class="au-gain">'+size(total(selectedRows()))+'</span>'+
-   action('confirm','一键清理','wand','gold',!checked.size||!plan.version||plan.expired||locked):
+  render('auFoot',ready?pick+notice+'<span class="spacer"></span>'+selected+'<span class="au-gain">'+size(uniqueBytes(selectedRows()))+'</span>'+
+   action('confirm',forced?'核对并删除':'一键清理',forced?'trash':'wand',forced?'gold with-force':'gold',!checked.size||!plan.version||plan.expired&&forced!==checked.size||locked):
     '<span class="au-sel">'+note+'</span>'+(plan.phase==='done'||plan.phase==='error'?'<span class="spacer"></span>'+action('log','清理记录','clock','link'):''))
  }
  // Only the server's individually reviewed worktree files qualify. Never
@@ -160,11 +165,13 @@ window.kuriAuto=(()=>{
  }
  function canInspect(g){
   const id=g?.items[0]?.itemID;
-  return ready&&!locked&&g?.bucket==='hold'&&g.items.length===1&&id&&rowsByID.has(id)
+  return ready&&!locked&&['manual','hold'].includes(g?.bucket)&&g.items.length===1&&id&&rowsByID.has(id)
  }
  function groupHTML(g){
   const r=g.items[0],multi=g.items.length>1,open=expanded.has(g.key);
-  const maybe=g.bucket==='maybe',hold=g.bucket==='hold';
+  const maybe=g.bucket==='maybe',hold=g.bucket==='hold',manual=g.bucket==='manual';
+  const tree=manual&&r.tag==='worktree',volume=manual&&r.tag==='docker';
+  const forceButton=manual&&ready?'<button class="au-force" data-force-index="'+g.index+'" '+(locked?'disabled':'')+'>'+(tree?'删除整树':volume?'删除此卷':'强制删除')+'</button>':'';
   const uniqueReason=g.items.every(i=>i.reason===r.reason);
   const why=uniqueReason?r.reason:maybe?'可能包含唯一副本，展开核对每项用途。':'展开查看各项依据。';
   const commonAI=g.items.every(i=>i.ai===r.ai&&i.provider===r.provider);
@@ -176,13 +183,13 @@ window.kuriAuto=(()=>{
   const detail=multi&&open?'<div class="au-files">'+g.items.map((file,i)=>
    '<div>'+selector(g,i)+'<div><bdi>'+esc(file.name)+'</bdi>'+pathText(file.path)+(!uniqueReason?'<small>'+esc(file.reason)+'</small>':'')+
    (commonAI?'':aiText(file))+'</div><span>'+size(file.private)+'<small>'+when(file)+'</small></span></div>').join('')+'</div>':'';
-  return '<article class="au-group '+(count?'au-picked':'')+'"><div class="au-line">'+selector(g)+appIcon(icons[r.kind]||'guard')+
+  return '<article class="au-group '+(count?'au-picked':'')+'"><div class="au-line">'+selector(g)+appIcon(manual?(tree?'git':volume?'docker':'folder'):icons[r.kind]||'guard')+
    '<div class="au-core"><div class="au-title"><strong>'+esc(g.name)+'</strong>'+tag+
    (g.owner?'<span class="au-origin" title="'+esc(g.owner)+'">'+esc(g.owner)+'</span>':'')+files+'</div>'+
    (multi&&g.path?'<div class="au-parent">所在位置 '+pathText(g.path)+'</div>':pathText(g.path))+(contents.length?'<div class="au-reason">'+contents.map(esc).join(' · ')+'</div>':'')+
    (commonAI?aiText(r):'<span class="au-ai">展开查看逐项分析</span>')+'</div>'+
-   '<div class="au-amount"><b>'+size(hold?g.allocated:g.bytes)+'</b><span>'+(hold?'占用 · 不计入':'独占 · 共 '+size(g.allocated))+'</span><span>'+when(g)+'</span>'+
-   (canInspect(g)?'<button class="au-more" data-inspect-index="'+g.index+'">查看详情'+ico('next')+'</button>':'')+'</div></div>'+detail+'</article>'
+   '<div class="au-amount"><b>'+size(hold||volume?g.allocated:g.bytes)+'</b><span>'+(volume?'引擎统计':hold?'占用 · 不计入':'独占 · 共 '+size(g.allocated))+'</span><span>'+when(g)+'</span>'+
+   forceButton+(canInspect(g)?'<button class="au-more" data-inspect-index="'+g.index+'">查看详情'+ico('next')+'</button>':'')+'</div></div>'+detail+'</article>'
  }
  function paintList(reset=false){
   const problems=(plan.failed||[]).map(message=>'<li>'+esc(message)+'</li>').join('');
@@ -229,9 +236,16 @@ window.kuriAuto=(()=>{
   choose(i<0?g.items:[g.items[i]],el.checked)
  }
  function confirmSelection(){
-  if(!ready||locked||!plan.version||plan.expired)return;
+  if(!ready||locked||!plan.version)return;
   const picks=selectedRows(),ids=picks.map(r=>r.id),version=plan.version;
   if(!ids.length||ids.length>max)return;
+  const forced=picks.filter(r=>rank(r)==='manual');
+  if(forced.length){
+   const regular=picks.filter(r=>rank(r)!=='manual');
+   if(regular.length&&plan.expired)return toast('常规清单已过期，请重新分析。');
+   return previewForced(forced.map(r=>rowsByID.get(r.itemID)),regular,version)
+  }
+  if(plan.expired)return;
   const manual=picks.filter(r=>rank(r)==='maybe');
   const scope=['cache','artifact','temp'].map(k=>{
    const count=picks.filter(r=>r.kind===k).length;
@@ -270,6 +284,11 @@ window.kuriAuto=(()=>{
    const files=oldFiles(button.dataset.quick);
    return choose(files,!files.every(r=>checked.has(r.id)))
   }
+  if(button.dataset.forceIndex!==undefined){
+   const g=groups[Number(button.dataset.forceIndex)];
+   if(!canInspect(g)||g.bucket!=='manual')return toast('项目已更新，请重新核对。');
+   return previewForced([rowsByID.get(g.items[0].itemID)])
+  }
   if(button.dataset.inspectIndex!==undefined){
    const g=groups[Number(button.dataset.inspectIndex)];
    if(canInspect(g))detail(g.items[0].itemID,null,g.items[0]);
@@ -285,7 +304,7 @@ window.kuriAuto=(()=>{
   }
   switch(button.dataset.au){
    case 'all':{
-    const available=groups.flatMap(g=>g.items).filter(r=>rank(r)!=='hold');
+    const available=bulkRows();
     return choose(available,!available.every(r=>checked.has(r.id)))
    }
    case 'recommend':checked.clear();return choose(all.filter(r=>rank(r)==='yes'),true);

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kuri/internal/advice"
+	"kuri/internal/tempfiles"
 )
 
 // The only homes in these tests are t.TempDir fixtures. No real socket,
@@ -50,7 +51,7 @@ func TestForceAPITicketScope(t *testing.T) {
 		t.Fatalf("unexpected preview %v", err)
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 3 {
+	if err := json.Unmarshal(raw, &fields); err != nil || len(fields) != 4 || string(fields["autoItems"]) != "[]" {
 		t.Fatal("unexpected force preview fields")
 	}
 	q := request{Name: "force-permanent", Confirm: p.Ticket, IDs: ids}
@@ -302,4 +303,231 @@ func TestForceSkippedTargetIsNotExecutable(t *testing.T) {
 	if dest, err := os.Readlink(replaced.Path); err != nil || dest != retained {
 		t.Fatal("skipped symlink was touched")
 	}
+}
+
+func TestForceMixedTreeAndAuto(t *testing.T) {
+	a, tree, tmp := autoMixedFixture(t)
+	review, err := a.prepareReview(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := request{Confirm: review.Ticket, IDs: []string{tree.ID}}
+	var kept []string
+	var nested string
+	for _, row := range review.Rows {
+		switch row.Kind {
+		case "cache", "temp":
+			kept = append(kept, row.ID)
+		case "artifact":
+			nested = row.ID
+		default:
+			continue
+		}
+		q.AutoIDs = append(q.AutoIDs, row.ID)
+	}
+	if len(kept) != 2 || len(q.AutoIDs) != 4 {
+		t.Fatal("missing ordinary targets")
+	}
+	slices.Reverse(q.AutoIDs)
+	raw := serveAPI(t, a, http.MethodPost, "force/plan", q, http.StatusOK)
+	var plan forcePlan
+	if err := json.Unmarshal(raw, &plan); err != nil || plan.Ticket == "" || plan.Ticket == review.Ticket || len(plan.Items) != 1 || len(plan.AutoItems) != 2 || len(plan.Skipped) != 2 {
+		t.Fatalf("mixed preview %+v: %v", plan, err)
+	}
+	confirm := request{Confirm: plan.Ticket, Name: "force-permanent", IDs: q.IDs}
+	for i, r := range plan.AutoItems {
+		if r.Force || r.ID != kept[i] || r.Kind == "artifact" || r.Purpose == "" {
+			t.Fatalf("lost context or duplicated scope: %+v", r)
+		}
+		confirm.AutoIDs = append(confirm.AutoIDs, r.ID)
+	}
+	for _, ids := range [][]string{nil, {nested}, {kept[0]}, q.AutoIDs, {kept[1], kept[0]}, {kept[0], kept[0]}} {
+		bad := confirm
+		bad.AutoIDs = ids
+		serveAPI(t, a, http.MethodPost, "force/delete", bad, http.StatusBadRequest)
+	}
+	if _, err := os.Stat(tree.Path); err != nil || len(a.history) != 0 {
+		t.Fatal("unconfirmed changes")
+	}
+	out, err := a.forceDelete(t.Context(), confirm)
+	if err != nil || out.Moved != 3 || len(out.Failed) != 0 || len(a.history) != 3 || a.busy {
+		t.Fatalf("unexpected result: %+v %v", out, err)
+	}
+	want := map[string]bool{tree.Path: true, filepath.Join(tmp, "first-test.log"): true, filepath.Join(a.home, goCache): true}
+	for _, r := range a.history {
+		if !want[r.Path] || !r.Permanent || r.Worktree != (r.Path == tree.Path) {
+			t.Fatalf("unexpected history: %+v", r)
+		}
+		if _, err := os.Lstat(r.Path); !os.IsNotExist(err) {
+			t.Fatal("not deleted")
+		}
+		delete(want, r.Path)
+	}
+	for _, path := range []string{"Code/main/.git", pnpmStore + "/keep", "test-temp/ui-demo/shot.png"} {
+		if _, err := os.Stat(filepath.Join(a.home, path)); err != nil {
+			t.Fatal("unselected file lost", path)
+		}
+	}
+	if _, err = a.forceDelete(t.Context(), confirm); !errors.Is(err, staleForce) {
+		t.Fatal("mixed replay")
+	}
+	if _, err = a.selectAuto(request{Confirm: review.Ticket, Name: "permanent", IDs: kept}); !errors.Is(err, staleAuto) {
+		t.Fatal("auto replay")
+	}
+}
+
+func TestForceMixedTicketBoundaries(t *testing.T) {
+	a, items := trashFixture(t)
+	manual := items[pnpmStore]
+	p := autoPreviewFixture(t, a)
+	id := p.Items[0].ID
+	base := request{IDs: []string{manual.ID}, Confirm: p.Ticket, AutoIDs: []string{id}}
+	for _, mutate := range []func(*request){
+		func(r *request) { r.IDs = nil }, func(r *request) { r.Confirm = "" }, func(r *request) { r.Confirm = "invalid" },
+		func(r *request) { r.AutoIDs = nil }, func(r *request) { r.AutoIDs = []string{manual.ID} },
+		func(r *request) { r.AutoIDs = []string{id, id} }, func(r *request) { r.AutoIDs = []string{"unissued"} },
+	} {
+		bad := base
+		mutate(&bad)
+		serveAPI(t, a, http.MethodPost, "force/plan", bad, http.StatusBadRequest)
+	}
+	direct := request{Confirm: p.Ticket, Name: "permanent", IDs: []string{id}, AutoIDs: []string{id}}
+	serveAPI(t, a, http.MethodPost, "auto/delete", direct, http.StatusBadRequest)
+	if _, err := a.selectAuto(direct); !errors.Is(err, staleAuto) {
+		t.Fatal("unexpected mixed automatic request")
+	}
+	for _, mode := range []string{"new auto preview", "expired auto", "expired force", "changed ordinary", "changed manual", "generation", "all nested"} {
+		t.Run(mode, func(t *testing.T) {
+			p := autoPreviewFixture(t, a)
+			row := p.Items[0]
+			target := manual
+			if mode == "all nested" {
+				target = a.items[row.ItemID]
+			}
+			preview, err := a.previewForce(t.Context(), request{IDs: []string{target.ID}, AutoIDs: []string{row.ID}, Confirm: p.Ticket})
+			if err != nil || preview.Ticket == "" || len(preview.Items) != 1 {
+				t.Fatalf("preview: %+v %v", preview, err)
+			}
+			confirm := request{IDs: []string{target.ID}, Confirm: preview.Ticket, Name: "force-permanent"}
+			if mode == "all nested" {
+				if len(preview.AutoItems) != 0 || len(preview.Skipped) != 1 {
+					t.Fatal("duplicate path not removed")
+				}
+			} else {
+				confirm.AutoIDs = []string{row.ID}
+			}
+			switch mode {
+			case "new auto preview", "all nested":
+				autoPreviewFixture(t, a)
+			case "expired auto":
+				a.autoPlan.Expires = time.Now().Unix() - 1
+			case "expired force":
+				a.forcePlan.expires = time.Now().Add(-time.Second)
+			case "changed ordinary", "changed manual":
+				i := a.items[row.ItemID]
+				if mode == "changed manual" {
+					i = manual
+				}
+				t.Cleanup(func() { a.items[i.ID] = i })
+				changed := i
+				changed.Inode++
+				a.items[changed.ID] = changed
+			case "generation":
+				a.generation++
+			}
+			if _, err := a.forceDelete(t.Context(), confirm); !errors.Is(err, staleForce) || len(a.history) != 0 || a.busy {
+				t.Fatalf("stale selection: %v", err)
+			}
+			for _, name := range []string{goCache, npmCache, pnpmStore} {
+				assertPayload(t, items[name].Path, name)
+			}
+		})
+	}
+}
+
+func TestForceMixedRejectFallback(t *testing.T) {
+	for _, mode := range []string{"before preview", "after preview", "ordinary changed"} {
+		t.Run(mode, func(t *testing.T) {
+			a, items := trashFixture(t)
+			p := autoPreviewFixture(t, a)
+			row := p.Items[0]
+			manual := items[pnpmStore]
+			req := request{IDs: []string{manual.ID}, Confirm: p.Ticket, AutoIDs: []string{row.ID}}
+			if mode == "before preview" {
+				if err := os.Rename(manual.Path, manual.Path+"-old"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fp, err := a.previewForce(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "before preview" {
+				if fp.Ticket != "" || len(fp.AutoItems) != 0 || len(fp.Skipped) == 0 {
+					t.Fatal("no manual targets yet automatic deletion offered")
+				}
+				assertPayload(t, row.Path, strings.TrimPrefix(row.Path, a.home+"/"))
+				return
+			}
+			if fp.Ticket == "" || len(fp.AutoItems) != 1 {
+				t.Fatal("no mixed permit")
+			}
+			changed := manual.Path
+			if mode == "ordinary changed" {
+				changed = row.Path
+			}
+			if err := os.WriteFile(filepath.Join(changed, "new.go"), []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			req.Confirm, req.Name = fp.Ticket, "force-permanent"
+			out, err := a.forceDelete(t.Context(), req)
+			want := 0
+			if mode == "ordinary changed" {
+				want = 1
+			}
+			if err != nil || out.Moved != want || len(a.history) != want || len(out.Failed) == 0 {
+				t.Fatalf("changed target: %+v %v", out, err)
+			}
+			assertPayload(t, row.Path, strings.TrimPrefix(row.Path, a.home+"/"))
+			if _, err := os.Stat(filepath.Join(changed, "new.go")); err != nil {
+				t.Fatal("changed contents deleted")
+			}
+		})
+	}
+}
+
+func TestForceMixedStop(t *testing.T) {
+	a, tree, tmp := autoMixedFixture(t)
+	p := autoPreviewFixture(t, a)
+	for _, c := range p.Items {
+		if c.Kind != "temp" {
+			continue
+		}
+		q := request{IDs: []string{tree.ID}, AutoIDs: []string{c.ID}, Confirm: p.Ticket}
+		fp, err := a.previewForce(t.Context(), q)
+		if err != nil || len(fp.AutoItems) != 1 || fp.Ticket == "" {
+			t.Fatal("missing mixed preview")
+		}
+		q.Name, q.Confirm = "force-permanent", fp.Ticket
+		roots := a.tempRoots
+		a.tempRoots = func() []tempfiles.Root {
+			if _, err := a.artifactProgress(p.Ticket, true); err == nil {
+				t.Fatal("old ticket used to stop mixed cleanup")
+			}
+			status, err := a.artifactProgress(fp.Ticket, true)
+			if err != nil || !status.Stopping || status.Checked != 1 || status.Moved != 1 {
+				t.Fatalf("incorrect mixed progress: %+v %v", status, err)
+			}
+			return roots()
+		}
+		result, err := a.forceDelete(t.Context(), q)
+		if err != nil || result.Moved != 1 || len(result.Failed) != 1 || len(a.history) != 1 || !a.history[0].Worktree {
+			t.Fatalf("unexpected mixed stop: %+v %v", result, err)
+		}
+		if _, err := os.Stat(filepath.Join(tmp, "first-test.log")); err != nil {
+			t.Fatal("deletion continued after stop")
+		}
+		return
+	}
+	t.Fatal("missing temporary fixture")
 }
