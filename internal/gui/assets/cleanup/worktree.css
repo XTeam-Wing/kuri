@@ -1,0 +1,80 @@
+#fileProgress{margin-top:15px;width:100%;height:8px;accent-color:var(--accent)}
+#treeProfiles button{display:inline-flex;align-items:center;gap:6px;height:38px;border-radius:10px;font-size:13px;font-weight:550;padding:0 14px}
+#filterReady{background:#252337e8;color:#fff0dc;border:1px solid #ffffff32}
+#filterReady:enabled:hover{background:#42374c}
+#treeProfiles button[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:3px}
+#resetTrees{color:#ffbd85;padding:4px 6px}
+#resetTrees:hover{text-decoration:underline}
+#treeFoot{display:flex;align-items:center;gap:8px;color:#c1c4d4;font-size:13px}
+#treeFoot svg{width:16px;color:#b9b1e8}
+#treeFoot{display:none}
+.treeView .cols{grid-template-columns:19px minmax(0,1fr) 9% 10% 10% 10% 104px}
+.treeView .headrow #actionHeading{text-align:right;padding-right:15px}
+.treeView .row{padding-block:4px}
+.treeView .row .name{padding-right:6px}
+.artifactSize{color:#ffc18f;font-size:13px;font-weight:540}
+.artifactSize small{display:block;margin-top:4px;color:var(--dim);font-size:11.5px;font-weight:400}
+.treeActions{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.treeActions button{font-size:12.5px;font-weight:540;min-height:30px;display:flex;align-items:center;justify-content:center}
+.treeButton{min-width:88px;border:1px solid #79709566;color:#d9d0ff;background:#363449;border-radius:8px;padding:0 9px}
+.treeButton[data-tree=files]{color:#ffc38b;border-color:#ac754c6b;background:#443125}
+.treeButton:enabled:hover{filter:brightness(1.2)}
+.treeWhy{color:#b5b8cb;gap:2px;min-width:84px}
+.treeWhy:hover{color:var(--accent)}
+.treeStatus{padding:2px 0 10px}
+.treeStatus>div{display:flex;align-items:center;gap:10px}
+.treeStatus strong{font-size:13px;font-weight:540}
+#modalBody .treeStatus p{margin:6px 0}
+#modalBody .treeStatus .fileHint{color:#ffc78f}
+#modal.artifactModal{width:min(750px,89vw);max-height:90vh}
+#modalFoot{flex-wrap:wrap}
+#modalFoot button{white-space:nowrap}
+.artifactHead strong{display:block;font-size:15px;font-weight:550;margin-bottom:7px;overflow-wrap:anywhere}
+.artifactHead .path{margin:0 0 12px}
+#modalBody .artifactSource{color:#acafc2;font-size:12px}
+.artifactGroup{margin:16px 0}
+.jumpKinds{display:flex;flex-wrap:wrap;gap:8px}
+.jumpKinds button{font-size:12px;border-radius:7px;padding:6px 10px;background:#343441;color:#d0c9f6}
+.jumpKinds button:hover{background:#484259;color:#fff}
+.artifactGroupHead,.artifactRow,.fileLine{display:flex;align-items:center;gap:10px}
+.artifactGroupHead{background:#303241;color:#c6c9d9;padding:10px 11px;border-radius:8px;font-size:12px;cursor:pointer;position:sticky;top:0;z-index:1}
+.artifactGroupHead strong{font-size:13px;font-weight:550;color:#fff}
+#artifactFiles input{width:15px;height:15px;margin:0;accent-color:var(--accent);cursor:pointer;flex:none}
+.artifactRow{border-bottom:1px solid #ffffff10;padding:0 11px;gap:12px}
+.artifactRow:hover{background:#ffffff05}
+.artifactRow:has(:checked){background:#ffa5630b}
+.fileLine{flex:1;min-width:0;padding:13px 0}
+label.fileLine{cursor:pointer}
+.fileLine strong{font-size:12px;font-weight:530;white-space:nowrap;color:#f9d2a7}
+.artifactText{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;font-size:12.5px;line-height:1.55;color:#c3c6d6;overflow-wrap:anywhere}
+.artifactText bdi{font:12.5px/1.5 Menlo,monospace;color:#f6f6fa}
+.artifactText small{color:#a5a8bb;font-size:11.5px}
+.revealArtifact{height:30px;width:33px;padding:0;background:#363846}
+.artifactCount{font-size:13px;margin-right:auto;color:#d4d5e5;line-height:1.5}
+.artifactCount b{font-weight:600;color:#ffbc80}
+.artifactCount small{display:block;color:#a9acbb;font-size:12px}
+.fileConsent{margin:18px 0 4px;padding:12px;border-radius:8px;background:#4c36294d;cursor:pointer}
+@media(max-width:1030px){
+.profiles{gap:6px}
+.profiles .gold,#choose{font-size:12px;padding-inline:10px}
+#contextBar{padding:8px 14px}
+.cols{grid-template-columns:20px minmax(0,1fr) 10% 11% 10% 10% 15px}
+.treeView .cols{grid-template-columns:19px minmax(0,1fr) 76px 78px 82px 82px 94px}
+.treeHint{display:none}
+.treeView .row .name{gap:8px}
+.treeView .cols .appicon{height:30px;width:30px}
+.treeView .treeID{max-width:85px}
+#treeProfiles button{font-size:12px;padding-inline:9px}
+.treeView .treeButton{min-width:82px}
+}
+@media(max-width:780px){
+.treeView .cols{grid-template-columns:19px minmax(0,1fr) 73px 76px 87px}
+.treeView .cols>span:is(:nth-child(3),:nth-child(5)){display:none}
+.treeView .row .appicon{display:none}
+.treeView .cols{gap:4px;padding-inline:10px}
+.artifactGroupHead,.artifactRow{padding-inline:6px}
+.fileLine{flex-wrap:wrap}
+.artifactText{flex-basis:75%}
+label.fileLine strong{padding-left:25px}
+#modal.artifactModal{width:96vw}
+}

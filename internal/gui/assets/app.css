@@ -1,0 +1,60 @@
+@font-face{font-family:Kuri;src:local("SF Pro Display");font-weight:100 900}
+:root{color-scheme:dark;--bg:#17181f;--surface:#20222b;--line:#333540;--ink:#f6f6fa;--dim:#a0a2b2;--accent:#ffae67;--muted:#808394;--green:#6bdeae;font:14px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:var(--ink);background:var(--bg);font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;transition:background-color .15s,color .15s,opacity .15s,box-shadow .15s}
+button:disabled{cursor:default;opacity:.45}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:2px solid #ffc695;outline-offset:2px}
+[hidden]{display:none!important}
+main{height:calc(100vh - 68px)}
+#header,.brand,nav,.tools,#header button,.caption,.gold,.disk-title,.diskfoot,.filters,#groups,.actions,.search,.sort,footer,.selected,.appicon,.pick,.hint,.badge,#modalHead,#modalFoot,.mini,.choice,.rowtop,.summary,.aihead,.switch,.historyrow{display:flex;align-items:center}
+i[data-icon],.icon{display:inline-flex;align-items:center;justify-content:center;font-style:normal;flex:none}
+i[data-icon] svg,#homePage button svg:not(#gauge),#modal svg,#history svg,#header button svg{width:17px;height:17px;display:block;flex:none}
+#header{height:68px;position:relative;justify-content:space-between;padding:0 26px 0 101px}
+.brand{gap:8px;font-size:18px;letter-spacing:-.5px;font-weight:650}
+.brand img{width:35px;height:35px;object-fit:contain}
+.brand span{margin-left:-3px;font-size:18px;font-weight:580;letter-spacing:-.65px;color:#c3c4d0}
+nav{position:absolute;left:50%;transform:translateX(-50%);gap:4px}
+#header button{gap:7px;font-weight:500;color:#aeafbf;height:34px;justify-content:center;border-radius:9px;white-space:nowrap}
+#header nav button{padding:0 17px}
+#header nav button.active{background:#2c2e38;box-shadow:inset 0 0 0 1px #ffffff0a,0 2px 4px #0002;color:#fff}
+#header nav button.active i{color:var(--accent)}
+#header button:hover,.mini:hover{background:#ffffff0d;color:white}
+.tools{gap:10px}
+#header .tools button{padding:0 9px;font-size:13px}
+#header #settings{padding:0;width:30px}
+#header #settings svg{width:18px;height:18px}
+.spin i{animation:rotate 1.5s linear infinite}
+@keyframes rotate{to{transform:rotate(360deg)}}
+
+.gold{height:38px;justify-content:center;gap:7px;border-radius:10px;padding:0 18px;background:linear-gradient(115deg,#ffc48f,#ffa55d);color:#382112;font-size:14px;font-weight:600;box-shadow:inset 0 1px 0 #fff5,0 2px 5px #0002}
+.gold:enabled:hover{filter:brightness(1.08)}
+.gold:enabled:active{transform:translateY(1px)}
+
+.spacer{flex:1}
+.link{font-size:13px;color:#c3c4d2;padding:7px}
+.link:hover{color:var(--accent)}
+.emptymsg{padding:48px 20px;text-align:center;color:var(--dim);line-height:1.65}
+
+.mini {
+  padding: 0 12px;
+  height: 35px;
+  gap: 6px;
+  justify-content: center;
+  background: #333542;
+  color: #e0e1eb;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 480;
+  white-space: nowrap;
+}
+
+#toast{position:fixed;bottom:74px;left:50%;transform:translateX(-50%);background:#393c49;box-shadow:0 7px 44px #05050ec9;border:1px solid #ffffff15;padding:12px 19px;color:#f6f6fa;border-radius:12px;font-size:13px;z-index:10;max-width:70vw}
+
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+#header nav button{padding-inline:12px}
+@media(max-width:1120px){#header nav button{padding-inline:8px;font-size:13px}#header nav{left:52%}}
+@media(max-width:1010px){#header nav button{padding-inline:6px;gap:4px}#header nav{left:52.5%;gap:2px}.brand span{display:none}#header .tools button{padding-inline:5px}}
+@media(max-width:880px){#header nav button i{display:none}#header nav{left:51%}}

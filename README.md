@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="web/icon.png" width="104" height="104" alt="栗子松鼠">
+  <img src="internal/gui/assets/icon.png" width="104" height="104" alt="栗子松鼠">
   <h1>栗子 · Kuri</h1>
   <p><strong>给 Mac 开发者的磁盘清理工具</strong></p>
   <p>看清哪些目录占空间，哪些文件能重建，哪些工作还没提交。</p>
@@ -132,7 +132,7 @@
 
 ## 从源码构建
 
-在 Mac 上准备 Go 1.25 或更高版本及 Xcode 命令行工具。应用使用 Go、AppKit 和 WKWebView，前端资源随程序打包。
+在 Mac 上准备 Go 1.25 或更高版本及 Xcode 命令行工具。应用使用 Go、AppKit 和 WKWebView，前端资源随程序打包。开发者可以从[代码导览](docs/architecture.md)跟读一次自动清理的完整流程。
 
 ```sh
 git clone https://github.com/XTeam-Wing/kuri.git
@@ -142,7 +142,8 @@ make run
 
 | 命令 | 用途 |
 | --- | --- |
-| `make check` | 运行 Go 竞态测试、API 模拟测试、静态检查及脚本语法检查，需要 Node.js |
+| `make check` | 运行 Go 竞态测试、模拟接口、静态检查及前端模块链接检查，建议使用 Node.js 22 或更高版本 |
+| `make check-ui` | 用 WKWebView 离线验证两个窗口尺寸下的导航、缓存、清单预览与模型选择 |
 | `make app` | 构建当前架构的 `dist/Kuri.app` |
 | `make package-macos ARCH=arm64` | 只打包 Apple 芯片版，Intel 版将参数改为 `amd64` |
 | `make package-all` | 构建两个架构，安装包与校验文件集中在 `dist/release/` |
@@ -153,4 +154,4 @@ make run
 
 ---
 
-界面设计参考了 [Magpie](https://github.com/yetone/magpie)。栗子的松鼠图标和森林插画为本项目创作。
+界面设计和代码组织参考了 [Magpie](https://github.com/yetone/magpie)。栗子的松鼠图标和森林插画为本项目创作。

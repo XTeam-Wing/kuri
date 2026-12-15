@@ -1,0 +1,11 @@
+#modalFoot .forceButton,footer .forceButton{border:1px solid #a04f4f;background:#402327;color:#ffb7ac;padding:0 14px;min-height:36px}
+#modalFoot .forceButton:hover,footer .forceButton:hover{background:#632f33}
+.forceProgress{accent-color:var(--accent);width:100%}
+.forceIntro,.forceSkipped{margin-block:14px;font-size:13px;line-height:1.55;color:#cccddd}
+.forceSkipped summary{color:#fec183;cursor:pointer}
+.forceRow{padding-block:14px;display:flex;gap:14px;justify-content:space-between;border-top:1px solid #34353f;font-size:13px}
+.forceRow>div{min-width:0;overflow-wrap:anywhere}
+.forceRow>b{color:#ffc28f;white-space:nowrap}
+.forceRow bdi{display:block;font:12px/1.5 ui-monospace,monospace;color:#adafc3;margin:6px 0}
+.forceRow p{margin:0;color:#d3c5bd}
+@media(max-width:1020px){footer{gap:8px}footer .forceButton{padding:0 9px}footer .link{padding:0 5px}footer .selected{font-size:12px}}
