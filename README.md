@@ -9,8 +9,9 @@
     <img src="https://img.shields.io/badge/Go-1.25%2B-087d99?logo=go&logoColor=white" alt="Go 1.25 及以上">
   </p>
   <p>
-    <a href="https://github.com/XTeam-Wing/kuri/releases">下载发行版</a> ·
-    <a href="https://github.com/XTeam-Wing/kuri/actions/workflows/macos.yml">最近构建</a> ·
+    <a href="https://github.com/XTeam-Wing/kuri/releases/latest">下载最新版</a> ·
+    <a href="https://github.com/XTeam-Wing/kuri/releases/latest/download/Kuri-macOS-arm64.dmg">Apple 芯片版</a> ·
+    <a href="https://github.com/XTeam-Wing/kuri/releases/latest/download/Kuri-macOS-amd64.dmg">Intel 版</a> ·
     <a href="docs/guide.md">使用指南</a> ·
     <a href="#从源码构建">从源码构建</a>
   </p>
@@ -32,14 +33,14 @@
 
 ## 安装
 
-在「关于本机」查看芯片类型，选择对应的安装包。每次推送到 `master` 都会生成两种 Mac 构建。打开 [Actions](https://github.com/XTeam-Wing/kuri/actions/workflows/macos.yml) 中成功的运行，下载 **Kuri-macOS** 产物。正式版本也会列在 [Releases](https://github.com/XTeam-Wing/kuri/releases)。
+打开苹果菜单 →「关于本机」查看芯片或处理器。选择下方对应的 DMG 即可直接下载[最新正式版](https://github.com/XTeam-Wing/kuri/releases/latest)。也可以查看[全部版本](https://github.com/XTeam-Wing/kuri/releases)。
 
 | Mac | 拖拽安装 | 解压使用 |
 | --- | --- | --- |
-| Apple 芯片（M 系列） | `Kuri-macOS-arm64.dmg` | `Kuri-macOS-arm64.zip` |
-| Intel 处理器 | `Kuri-macOS-amd64.dmg` | `Kuri-macOS-amd64.zip` |
+| Apple 芯片（M 系列） | [下载 DMG](https://github.com/XTeam-Wing/kuri/releases/latest/download/Kuri-macOS-arm64.dmg) | [下载 ZIP](https://github.com/XTeam-Wing/kuri/releases/latest/download/Kuri-macOS-arm64.zip) |
+| Intel 处理器 | [下载 DMG](https://github.com/XTeam-Wing/kuri/releases/latest/download/Kuri-macOS-amd64.dmg) | [下载 ZIP](https://github.com/XTeam-Wing/kuri/releases/latest/download/Kuri-macOS-amd64.zip) |
 
-打开 DMG 后，将 **Kuri.app** 拖到 **Applications**。当前构建使用临时签名，未经 Apple 公证，macOS 可能阻止首次打开。也可以在本机自行构建。下载整套产物后，在解压目录执行 `shasum -a 256 -c SHA256SUMS` 可核对文件完整性。
+打开 DMG 后，将 **Kuri.app** 拖到 **Applications**。当前构建使用临时签名，未经 Apple 公证，macOS 可能阻止首次打开。也可以在本机自行构建。可用 `shasum -a 256 文件名` 计算安装包校验值，与 [SHA256SUMS](https://github.com/XTeam-Wing/kuri/releases/latest/download/SHA256SUMS) 中对应文件的记录核对。
 
 ## 先看哪里值得整理
 
@@ -144,7 +145,9 @@ make run
 | `make package-macos ARCH=arm64` | 只打包 Apple 芯片版，Intel 版将参数改为 `amd64` |
 | `make package-all` | 构建两个架构，安装包与校验文件集中在 `dist/release/` |
 
-[macOS 工作流](.github/workflows/macos.yml) 在拉取请求、主分支推送和手动运行时测试并打包。维护者推送与 `assets/Info.plist` 版本一致的 `vX.Y.Z` 标签后，工作流会校验并发布同一次构建的四个安装包与 `SHA256SUMS`。
+[macOS 工作流](.github/workflows/macos.yml) 会先运行测试，再构建并验证两种架构的安装包。推送到 `master` 后，工作流读取 `assets/Info.plist` 的 `CFBundleShortVersionString`，自动创建对应的 `vX.Y.Z` 标签和正式版。四个安装包和 `SHA256SUMS` 全部上传后才公开。已发布的同版本保持不变，发布更新时请递增应用版本。拉取请求只测试和构建。
+
+[Actions](https://github.com/XTeam-Wing/kuri/actions/workflows/macos.yml) 保留每次构建的测试包 14 天。若发布中断，重新运行失败的任务可以继续该提交的上传。也可以在 `master` 手动运行工作流，或推送与应用版本匹配的版本标签。
 
 ---
 
