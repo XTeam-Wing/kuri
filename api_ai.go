@@ -80,16 +80,16 @@ func (a *app) testProvider(ctx context.Context, q request) error {
 
 // Rules always work without an API. Lack of an explicit provider must never
 // fall through to a default paid service. A model cannot override local risk.
-func (v *itemAnalysis) explain(ctx context.Context, q request, metric signal) {
+func (v *itemAnalysis) explain(ctx context.Context, q request, metric autoEvidence) {
 	if q.Provider == "" {
 		return
 	}
-	answer, err := reviewOne(ctx, metric, q.providerConfig, q.Key, cloudClient())
+	results, err := autoAssess(ctx, q.providerConfig, q.Key, cloudClient(), []autoEvidence{metric})
 	if err != nil {
 		v.Warning += " AI 分析未完成，已保留规则说明。" + err.Error()
 		return
 	}
-	v.AI, v.Provider, v.Method = answer, q.Provider, "generated"
+	v.AI, v.Provider, v.Method = results[0].Summary, q.Provider, "generated"
 }
 
 // Use only fixed purpose labels. Even an unknown group name or project

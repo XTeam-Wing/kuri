@@ -394,3 +394,8 @@ label.fileLine strong{padding-left:25px}
 #cleanupRoutes button{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;padding:12px 14px;background:#2b2d36;border:1px solid #383a45;border-radius:10px;font-size:13px}
 #cleanupRoutes button:hover{background:#363744;border-color:#746386}
 #cleanupRoutes span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px;color:#ffc38f}
+
+#header nav button{padding-inline:12px}
+@media(max-width:1120px){#header nav button{padding-inline:8px;font-size:13px}#header nav{left:52%}}
+@media(max-width:1010px){#header nav button{padding-inline:6px;gap:4px}#header nav{left:52.5%;gap:2px}.brand span{display:none}#header .tools button{padding-inline:5px}}
+@media(max-width:880px){#header nav button i{display:none}#header nav{left:51%}}

@@ -33,8 +33,8 @@ import (
 //go:embed web
 var assets embed.FS
 
-// Refresh pre-API snapshots and invalidate discontinued model results.
-const snapshotSchema = 6
+// Older snapshots do not include container resource attribution.
+const snapshotSchema = 7
 
 type snapshot struct {
 	CloudError string        `json:"cloudError,omitempty"`
@@ -52,6 +52,10 @@ type snapshot struct {
 	Docker     string        `json:"docker"`
 }
 type app struct {
+	autoReview         *autoReview
+	autoMemo           map[autoEvidence]autoAssessment
+	autoModel          string
+	autoPlan           *autoPlan
 	mu                 sync.Mutex
 	cancel             context.CancelFunc
 	generation         int
@@ -358,6 +362,17 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 		out, err = input.listModels(req.Context(), input.Key, cloudClient())
 	case "/api/provider/test":
 		err = instance.testProvider(req.Context(), input)
+	case "/api/auto/plan":
+		out, err = instance.prepareReview(req.Context())
+	case "/api/auto/assess":
+		out, err = instance.assessNext(req.Context(), input, cloudClient())
+	case "/api/auto/delete":
+		out, err = instance.moveAuto(req.Context(), input)
+		if err == nil {
+			instance.start()
+		}
+	case "/api/auto/status", "/api/auto/stop":
+		out, err = instance.artifactProgress(input.Confirm, req.URL.Path == "/api/auto/stop")
 	case "/api/analyze":
 		out, err = instance.analyzeTarget(req.Context(), input)
 	case "/api/manual/check":

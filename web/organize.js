@@ -84,7 +84,7 @@
    else chosen.delete(entry.id);
    if(filter==='selected')paintRows();else paintSelection()
   };
-  update.onclick=()=>check(true)
+  update.onclick=()=>{window.autoBoard?.invalidate();check(true)}
  }
 
  function areaSummary(type){
@@ -370,7 +370,7 @@
   const ranked=validAI(report);
   return '<div class="ai org-report"><div class="aihead">'+ico(ranked?'spark':'info')+
    (ranked?esc(providers.label(report.provider))+' · AI 摘要':'基础规则')+'</div><p>'+esc(report.ai||report.reason||'用途暂时无法确认。')+
-   '</p><p class="reportNote">'+(ranked?'仅发送通用用途和空间区间。':'未使用模型结果。')+'</p></div>'
+   '</p><p class="reportNote">'+(ranked?'仅发送去标识的用途、时间与容量区间和状态等信息。':'未使用模型结果。')+'</p></div>'
  }
  function inspect(it,group,report=null){
   const source=group.area==='temp'?'临时项':'代码目录';

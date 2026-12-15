@@ -92,7 +92,15 @@ func TestExplicitAnalysisRoutes(t *testing.T) {
 		}
 		prompt := payload.Messages[0].Content
 		answer := summary
-		if strings.HasPrefix(prompt, instruction) {
+		if strings.HasPrefix(prompt, autoInstruction) {
+			var batch []map[string]string
+			if json.Unmarshal([]byte(strings.TrimPrefix(prompt, autoInstruction)), &batch) != nil || len(batch) != 1 || batch[0]["用途"] == "" || batch[0]["占用检查"] == "" || batch[0]["文件类型"] == "" {
+				t.Error("missing evidence")
+				return
+			}
+			b, _ := json.Marshal([]map[string]any{{"序号": 1, "用途": batch[0]["用途"], "摘要": summary, "分类": "需复核"}})
+			answer = string(b)
+		} else if strings.HasPrefix(prompt, instruction) {
 			var rows []signal
 			if json.Unmarshal([]byte(strings.TrimPrefix(prompt, instruction)), &rows) != nil || len(rows) == 0 {
 				t.Error("bad batch")

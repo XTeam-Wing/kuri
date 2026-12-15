@@ -72,7 +72,7 @@ window.kuriProviders=(()=>{
     appIcon(marks[p.id]||'spark')+'<span>'+esc(shortcuts[p.id]||p.name)+'</span>'+
     (active?.provider===p.id?'<i class="pv-dot" aria-label="当前启用"></i>':'')+'</button>').join('')).join('')
  }
- async function open(next,draft){
+ async function open(next){
   if(saving)return toast('正在保存设置，请稍候。');
   if(!presets.size){
    show('AI 服务设置','<p id="pvLoading">正在读取服务预设…</p>');
@@ -81,7 +81,7 @@ window.kuriProviders=(()=>{
    if(!modal.open||!marker.isConnected)return;
    if(!presets.size)return show('AI 服务设置','<p>无法读取服务列表，扫描和清理仍可使用基础规则。</p>',[['关闭',closeDialog],['重试',()=>open(next),'gold']])
   }
-  const stored=draft?.data||active||saved;
+  const stored=active||saved;
   let provider=presets.get(stored.provider)||presets.values().next().value;
   show('AI 服务设置','<div id="providerForm"><aside aria-label="服务商">'+sidebar()+'</aside>'+
    '<section class="pv-main"><div class="pv-top"><strong id="pvName"></strong><span id="pvProtocol"></span></div>'+
@@ -103,10 +103,10 @@ window.kuriProviders=(()=>{
    '</section>'+
    '<div class="pv-check"><button id="providerTest" class="mini" disabled>测试连接</button><span id="pvStatus" role="status" aria-live="polite"></span></div>'+
    '</section></div>'+
-   '<div class="pv-privacy">'+ico('guard')+'<span>获取列表不调用模型。测试只发示例，分析只发通用用途和容量区间。测试和分析可能计费。</span></div>',[
+   '<div class="pv-privacy">'+ico('guard')+'<span>分析只发送去标识的用途、文件类型、容量与时间区间、占用及版本状态等信息。自动模式下每次扫描可能产生多次计费请求。审核确认后才永久删除。</span></div>',[
    [active||saved.provider?'清空配置，使用规则':'仅用基础规则',reset,'mini pv-reset'],
-   ['批量总结',confirmBatch,'mini pv-batch','spark'],
-   ['当前窗口启用',enable,'gold']
+   ['仅手动调用',enable,'mini pv-batch'],
+   ['启用并自动分析',enableAuto,'gold','spark']
   ]);
   modal.classList.add('wide');
   const form=$('providerForm'),model=$('providerModel'),address=$('providerAddress'),key=$('providerKey');
@@ -204,12 +204,9 @@ window.kuriProviders=(()=>{
    address.value=custom?current.baseURL||'':p.baseURL;
    manual.placeholder=p.id==='ark'?'ep-… 或模型 ID':'输入模型 ID';
    key.value='';
-   reuseKey=resume&&!draft&&!!active;
+   reuseKey=resume&&!!active;
    clearModels();
-   if(resume&&draft){
-    key.value=draft.data.key;
-    listReady(draft.list,draft.data.model,draft.manual)
-   }else if(reuseKey&&activeList){
+   if(reuseKey&&activeList){
     listReady(activeList,active.model,!activeList.models.some(m=>m.id===active.model))
    }
   }
@@ -225,7 +222,7 @@ window.kuriProviders=(()=>{
    (byHand?manual:model).focus()
   };
   model.onchange=manual.oninput=()=>{
-   cancel();message(problem(read())||'可先测试连接，或直接启用。');sync()
+   cancel();message(problem(read())||'请选择自动分析或仅手动调用。');sync()
   };
   load.onclick=async()=>{
    if(load.disabled||busy)return;
@@ -274,7 +271,7 @@ window.kuriProviders=(()=>{
    cancel();
    if(active||saved.provider)await apply(null);
    if(!live())return;
-   key.value='';closeDialog();toast('已切换到基础规则，未启用 API。')
+   key.value='';closeDialog();window.autoBoard?.selectMode(false);toast('已切换到基础规则，未启用 API。')
   }
   async function enable(){
    const data=validate();
@@ -282,26 +279,16 @@ window.kuriProviders=(()=>{
    await apply(data,catalog);
    if(!live())return;
    key.value='';closeDialog();
-   if(typeof next==='function')next();else toast('当前窗口已启用 '+label())
+   window.autoBoard?.selectMode(false);
+   if(typeof next==='function')next();else toast('已启用手动分析 · '+label())
   }
-  function confirmBatch(){
+  async function enableAuto(){
    const data=validate();
    if(!data)return;
-   const endpoint=data.baseURL||provider.baseURL;
-   const batch=async()=>{
-    if(saving)return;
-    await apply(data,catalog);
-    if(!modal.open||!$('pvConfirm'))return;
-    closeDialog();
-    await runBatch(data)
-   };
-   key.value='';
-   show('确认批量总结','<div id="providerForm" class="pv-confirm"><strong id="pvConfirm">'+esc(provider.name)+' · '+esc(data.model)+'</strong>'+
-    '<div class="path">'+esc(endpoint)+'</div>'+
-    '<p>将启用此服务并为扫描结果批量生成摘要。请求只包含通用用途、占用区间和独占区间。相同信息会合并发送。</p>'+
-    '<p class="confirmtext">可能产生多次 API 调用，费用由所选服务商按实际用量收取。总结不会移动文件。</p></div>',[
-    ['返回设置',()=>open(next,{data,list:catalog,manual:byHand})],['确认并开始',batch,'gold','spark']
-   ])
+   await apply(data,catalog);
+   if(!live())return;
+   key.value='';closeDialog();
+   window.autoBoard.selectMode(true)
   }
  }
  return {configured,payload,label,open,init}

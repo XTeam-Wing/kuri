@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"kuri/internal/advice"
 	"kuri/internal/tempfiles"
 )
 
@@ -112,7 +113,11 @@ func (a *app) analyzeTemp(ctx context.Context, q request) (itemAnalysis, error) 
 	if !e.Manual && !e.Eligible {
 		out.Reason += " 受保护项目使用本次归类时的用量。"
 	}
-	out.explain(ctx, q, tempSignal(e.Purpose, e.Size, e.Private, e.Unknown))
+	row := autoCandidate{Kind: "protected", Tag: e.Kind, Size: e.Size, Private: e.Private, Modified: e.Modified, Reason: e.Reason}
+	if e.Eligible && status == "" {
+		row.Kind = "temp"
+	}
+	out.explain(ctx, q, newAutoEvidence(row, advice.Item{Files: e.Files, Active: status}, tempSignal(e.Purpose, e.Size, e.Private, e.Unknown), time.Now()))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.organizer == nil || a.organizer.groups[q.ID] != g || ctx.Err() != nil {

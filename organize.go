@@ -93,6 +93,8 @@ type organizer struct {
 }
 
 func (a *app) resetOrganizer() {
+	a.autoPlan = nil
+	a.autoReview = nil
 	if a.organizer != nil {
 		a.organizer.cancel()
 		a.organizer = nil
@@ -108,7 +110,7 @@ func (a *app) organize(refresh bool) organizeState {
 		return organizeState{Scanning: true, Groups: []groupSummary{}}
 	}
 	if o := a.organizer; o != nil {
-		if o.state.Scanning || (!refresh && time.Since(time.Unix(o.state.Finished, 0)) < 10*time.Minute) {
+		if o.state.Scanning || (!refresh && (time.Since(time.Unix(o.state.Finished, 0)) < 10*time.Minute || a.autoPlan != nil && a.autoPlan.Expires > time.Now().Unix())) {
 			view := o.state
 			view.Groups = slices.Clone(view.Groups)
 			return view

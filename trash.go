@@ -15,6 +15,7 @@ import (
 )
 
 type receipt struct {
+	Permanent   bool   `json:"permanent,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Path        string `json:"path"`
@@ -113,7 +114,7 @@ func (instance *app) moveOne(ctx context.Context, item advice.Item) (receipt, er
 		return rec, errors.New("目录已失效")
 	}
 	detail, err := scan.Tree(ctx, item.Path, 0)
-	if err != nil || detail.Errors != 0 || detail.Size != item.Size || detail.Files != item.Files || detail.Modified != item.Modified {
+	if err != nil || detail.Errors != 0 || detail.Size != item.Size || detail.Private != item.Private || detail.Unknown != item.Unknown || detail.Files != item.Files || detail.Modified != item.Modified {
 		return rec, errors.New("内容已变化或无法完整读取，已跳过，请重新扫描")
 	}
 	if err = instance.recheck(ctx, item); err != nil {
@@ -142,7 +143,7 @@ func (instance *app) restore(id string) error {
 	}
 	for index := range instance.history {
 		rec := &instance.history[index]
-		if rec.ID != id || rec.Restored != 0 {
+		if rec.ID != id || rec.Restored != 0 || rec.Permanent {
 			continue
 		}
 		rel, err := filepath.Rel(instance.home, rec.Path)

@@ -72,6 +72,9 @@ func anonymousPurpose(item advice.Item) string {
 		return direction + "工作副本" + contents
 
 	case "docker":
+		if label := dockerVolumePurpose(item); label != "" {
+			return label
+		}
 		// A custom volume name may contain words like "镜像". Classify
 		// volumes before interpreting arbitrary words in their suffixes.
 		switch {

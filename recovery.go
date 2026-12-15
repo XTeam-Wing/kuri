@@ -91,6 +91,9 @@ func openRecoveryRoot(home string) (*recoveryRoot, error) {
 }
 
 func (root *recoveryRoot) status(r receipt) string {
+	if r.Permanent {
+		return "permanent"
+	}
 	if r.Restored != 0 {
 		return "restored"
 	}

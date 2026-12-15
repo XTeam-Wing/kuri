@@ -30,6 +30,9 @@ func classify(item advice.Item) (string, string) {
 			return purpose, "移动会改变项目路径，未纳入版本管理的文件需单独核对"
 		}
 	case item.Group == "docker":
+		if item.Purpose != "" && item.Impact != "" {
+			return item.Purpose, item.Impact
+		}
 		switch {
 		case has("buildkit-state"):
 			return "容器构建状态和中间层", "可能有未导出的构建成果，先核对所属构建器"
@@ -38,7 +41,7 @@ func classify(item advice.Item) (string, string) {
 		case has("磁盘"):
 			return "Kiri 容器运行环境的虚拟磁盘", "包含镜像和持久卷，直接移除会破坏整个环境"
 		case has("卷"):
-			return "容器持久化数据卷", "未挂载的卷也可能保存数据库，先核对所有者"
+			return "容器持久化数据卷", "未挂载的卷也可能保存数据库，先核对项目和备份"
 		case has("镜像"):
 			return "本地容器镜像层", "离线运行和回滚可能需要这些镜像"
 		case has("写入层"):
@@ -95,9 +98,11 @@ func classify(item advice.Item) (string, string) {
 
 func annotate(item advice.Item, activityState *activity.Snapshot, now time.Time) advice.Item {
 	item.Purpose, item.Impact = classify(item)
-	item.Source = "目录类型"
-	if item.Group == "docker" {
-		item.Source = "容器引擎"
+	if item.Source == "" {
+		item.Source = "目录类型"
+		if item.Group == "docker" {
+			item.Source = "容器引擎"
+		}
 	}
 	if item.Context.Source != "" {
 		item.Source = item.Context.Source

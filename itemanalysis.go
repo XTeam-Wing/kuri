@@ -16,6 +16,8 @@ import (
 // This response is transient. Neither a new size nor a model ranking updates
 // the scan, the user's selection, a review ticket or any cleanup policy.
 type itemAnalysis struct {
+	Owner    string        `json:"owner,omitempty"`
+	Source   string        `json:"source,omitempty"`
 	AI       string        `json:"ai"`
 	Provider string        `json:"provider"`
 	Method   string        `json:"method"`
@@ -56,26 +58,8 @@ func (a *app) analyzeTarget(ctx context.Context, q request) (any, error) {
 
 	view := itemAnalysis{Reason: item.Reason, Active: item.Active, Parts: []advice.Part{}}
 	if item.Group == "docker" {
-		// An engine target shares a host path with unrelated resources.
-		// Requery the matching ID only; never enumerate that entire directory.
-		if a.dockerLock.TryLock() {
-			probe, stop := context.WithTimeout(ctx, 8*time.Second)
-			matched := false
-			dockerItems(probe, a.home, func(fresh advice.Item) {
-				if fresh.ID == id {
-					item = fresh
-					matched = true
-				}
-			})
-			stop()
-			a.dockerLock.Unlock()
-			if !matched {
-				view.Warning = "本次未能取得对应容器资源的用量，沿用最近一次扫描。"
-			}
-		} else {
-			view.Warning = "容器引擎正在刷新，沿用最近一次扫描。"
-		}
-		view.Reason = item.Reason
+		item, view.Warning = dockerEvidence(ctx, a.home, item)
+		view.Reason, view.Owner, view.Source = item.Reason, item.Owner, item.Source
 		if item.Path != filepath.Join(a.home, "Library/Application Support/Kiri/vm/data.img") {
 			view.Warning += "引擎用量与宿主磁盘占用不可相加，独占空间和文件数未测量。"
 		}
@@ -135,7 +119,7 @@ func (a *app) analyzeTarget(ctx context.Context, q request) (any, error) {
 	}
 	view.Files, view.Size, view.Private, view.Modified = item.Files, item.Size, item.Private, item.Modified
 	view.Purpose, view.Impact = classify(item)
-	if item.Group == "docker" && strings.Contains(view.Purpose, "数据卷") {
+	if item.Group == "docker" && item.Impact == "" && strings.Contains(view.Purpose, "数据卷") {
 		view.Impact = "即使没有容器引用，数据卷也可能保存唯一副本。请先核对所有者，并确认有可还原的备份。"
 	}
 	if item.Group == "worktree" {
@@ -157,7 +141,14 @@ func (a *app) analyzeTarget(ctx context.Context, q request) (any, error) {
 	if view.AI == "" {
 		view.AI = "请先确认用途和恢复方式。"
 	}
-	view.explain(ctx, q, anonymize(item))
+	if view.Active != "" {
+		item.Active = view.Active
+	}
+	row := readOnlyRow(item)
+	if autoCache(item) && view.Active == "" {
+		row.Kind = "cache"
+	}
+	view.explain(ctx, q, newAutoEvidence(row, item, anonymize(item), time.Now()))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

@@ -4,17 +4,18 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>栗子 Kuri</title>
 <link rel="icon" href="icon.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="treemap.css"><link rel="stylesheet" href="organize.css">
-<link rel="stylesheet" href="providers.css"><link rel="stylesheet" href="recovery.css">
-<script defer src="icons.js"></script><script defer src="treemap.js"></script><script defer src="providers.js"></script><script defer src="app.js"></script><script defer src="organize.js"></script><script defer src="recovery.js"></script>
+<link rel="stylesheet" href="providers.css"><link rel="stylesheet" href="recovery.css"><link rel="stylesheet" href="autopilot.css">
+<script defer src="icons.js"></script><script defer src="treemap.js"></script><script defer src="providers.js"></script><script defer src="app.js"></script><script defer src="organize.js"></script><script defer src="recovery.js"></script><script defer src="autopilot.js"></script><script defer src="auto-flow.js"></script>
 </head>
 <body>
 <header id="header">
   <div class="brand"><img src="icon.png" alt="">栗子<span>Kuri</span></div>
-  <nav aria-label="功能导航"><button data-page="home" class="active"><i data-icon="spark"></i>智能清理</button><button data-page="organize"><i data-icon="cache"></i>AI 归类</button><button data-page="map"><i data-icon="map"></i>空间地图</button><button data-page="log"><i data-icon="clock"></i>清理记录</button></nav>
-  <div class="tools"><button id="scan"><i data-icon="refresh"></i><span>重新扫描</span></button><button id="organizeRefresh" hidden><i data-icon="refresh"></i><span>刷新归类</span></button><button id="settings" aria-label="AI 服务设置" title="AI 服务设置"><i data-icon="settings"></i></button></div>
+  <nav aria-label="功能导航"><button data-page="auto" class="active"><i data-icon="spark"></i>自动清理</button><button data-page="home"><i data-icon="disk"></i>扫描明细</button><button data-page="organize"><i data-icon="cache"></i>AI 归类</button><button data-page="map"><i data-icon="map"></i>空间地图</button><button data-page="log"><i data-icon="clock"></i>清理记录</button></nav>
+  <div class="tools"><button id="scan" hidden><i data-icon="refresh"></i><span>重新扫描</span></button><button id="organizeRefresh" hidden><i data-icon="refresh"></i><span>刷新归类</span></button><button id="settings" aria-label="AI 服务设置" title="AI 服务设置"><i data-icon="settings"></i></button></div>
 </header>
 <main>
-<section id="homePage">
+<section id="autoPage" aria-label="自动清理"></section>
+<section id="homePage" hidden>
  <div class="topgrid">
   <div class="hero">
    <div class="sky"></div><div class="lights"><b></b><b></b><b></b><b></b><b></b></div>
@@ -60,7 +61,7 @@
 </section>
 <section id="organizePage" hidden aria-label="AI 归类"></section>
 <section id="mapPage" hidden></section>
-<section id="logPage" hidden><div class="logtitle"><h1>清理记录</h1><p>项目留在废纸篓期间可尝试恢复。原位置已有内容时不会覆盖。</p></div><div id="history"></div></section>
+<section id="logPage" hidden><div class="logtitle"><h1>清理记录</h1><p>自动清理为永久删除，无法恢复。手动移至废纸篓的项目可在清空前尝试恢复。</p></div><div id="history"></div></section>
 </main>
 <dialog id="modal"><div id="modalHead"><h2></h2><button id="closeModal" aria-label="关闭"><i data-icon="close"></i></button></div><div id="modalBody"></div><div id="modalFoot"></div></dialog>
 <div id="toast" role="status" hidden></div>

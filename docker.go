@@ -37,13 +37,25 @@ func (instance *app) dockerRefresh(ctx context.Context) error {
 	if generation != instance.generation || instance.busy || ctx.Err() != nil {
 		return fmt.Errorf("扫描已更新")
 	}
+	if strings.HasPrefix(status, "无法读取") || strings.HasSuffix(status, "超时") {
+		instance.last.Docker = status + "，保留上次统计。"
+		instance.dockerAt = time.Time{}
+		return nil
+	}
+	for n, row := range items {
+		item := annotate(row, nil, time.Now())
+		if prev, ok := instance.items[item.ID]; ok && cloudMatches(prev, item) {
+			item.AI, item.Provider, item.Method, item.AICache = prev.AI, prev.Provider, prev.Method, prev.AICache
+		}
+		items[n] = item
+	}
 	for id, item := range instance.items {
 		if item.Group == "docker" {
 			delete(instance.items, id)
 		}
 	}
 	for _, item := range items {
-		instance.items[item.ID] = annotate(item, nil, time.Now())
+		instance.items[item.ID] = item
 	}
 	instance.dockerAt = time.Now()
 	instance.last.Docker = status
@@ -51,8 +63,8 @@ func (instance *app) dockerRefresh(ctx context.Context) error {
 	return nil
 }
 
-// Only read accounting fields. Labels, mount contents and container commands
-// are not part of a disk usage report.
+// Only the two Compose attribution labels are decoded for volumes. Never
+// collect mount locations, arbitrary labels, container names or commands.
 type dockerUsage struct {
 	LayersSize *int64
 	Images     []struct {
@@ -63,13 +75,7 @@ type dockerUsage struct {
 		State  string
 		SizeRw int64
 	}
-	Volumes []struct {
-		Name, CreatedAt string
-		UsageData       *struct {
-			RefCount *int
-			Size     int64
-		}
-	}
+	Volumes    []dockerVolume
 	BuildCache []struct {
 		Size          int64
 		InUse, Shared bool
@@ -105,14 +111,8 @@ func dockerItems(ctx context.Context, home string, emit func(advice.Item)) strin
 			break
 		}
 		root := filepath.Join(home, dir)
-		socket := filepath.Join(root, "run/docker.sock")
-		fi, err := os.Lstat(socket)
-		if err != nil || fi.Mode()&os.ModeSocket == 0 {
-			continue
-		}
-		// Avoid following a redirected runtime directory or a Docker context.
-		real, err := filepath.EvalSymlinks(socket)
-		if err != nil || real != socket {
+		socket := dockerSocket(root)
+		if socket == "" {
 			continue
 		}
 		usage, err := dockerDF(ctx, socket)
@@ -142,8 +142,20 @@ func dockerItems(ctx context.Context, home string, emit func(advice.Item)) strin
 
 // Pin the disk-usage schema. Never consult DOCKER_HOST, TCP, HTTP proxies or
 // redirects, and never run the CLI (some wrappers start the VM on demand).
-func dockerDF(ctx context.Context, socket string) (dockerUsage, error) {
-	var usage dockerUsage
+func dockerSocket(root string) string {
+	socket := filepath.Join(root, "run/docker.sock")
+	fi, err := os.Lstat(socket)
+	if err != nil || fi.Mode()&os.ModeSocket == 0 {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(socket)
+	if err != nil || real != socket {
+		return ""
+	}
+	return socket
+}
+
+func dockerRead(ctx context.Context, socket, resource string, limit int64, out any) error {
 	dialer := net.Dialer{Timeout: time.Second}
 	client := &http.Client{
 		Transport: &http.Transport{
@@ -154,23 +166,34 @@ func dockerDF(ctx context.Context, socket string) (dockerUsage, error) {
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/v1.44/system/df", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/v1.44/"+resource, nil)
 	if err != nil {
-		return usage, err
+		return err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return usage, err
+		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return usage, fmt.Errorf("容器引擎返回 HTTP %d", resp.StatusCode)
+		return fmt.Errorf("容器引擎返回 HTTP %d", resp.StatusCode)
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, 32<<20))
-	if err := dec.Decode(&usage); err != nil {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, resp.Body, limit))
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	if dec.Decode(new(json.RawMessage)) != io.EOF {
+		return fmt.Errorf("容器引擎统计格式不完整")
+	}
+	return nil
+}
+
+func dockerDF(ctx context.Context, socket string) (dockerUsage, error) {
+	var usage dockerUsage
+	if err := dockerRead(ctx, socket, "system/df", 32<<20, &usage); err != nil {
 		return usage, err
 	}
-	if dec.Decode(new(any)) != io.EOF || usage.LayersSize == nil {
+	if usage.LayersSize == nil {
 		return usage, fmt.Errorf("容器引擎统计格式不完整")
 	}
 	return usage, nil
@@ -201,27 +224,33 @@ func (d dockerUsage) publish(path string, now time.Time, emit func(advice.Item))
 		if u == nil || u.Size <= 0 {
 			continue
 		}
-		if u.RefCount == nil || *u.RefCount != 0 {
-			retained += u.Size
-			continue
-		}
+		free := u.RefCount != nil && *u.RefCount == 0
 		created, err := time.Parse(time.RFC3339, v.CreatedAt)
 		old := err == nil && created.Before(cutoff)
-		if listed < 5 && (u.Size >= 128<<20 || old && u.Size >= 16<<20) {
-			reason := "当前无容器引用，仍可能保存数据库或构建环境。请核对归属并备份，禁止批量清理。"
-			if strings.HasSuffix(v.Name, "_buildkit-state") {
-				reason = "当前无容器引用。名称符合 BuildKit 构建状态卷，可能包含未导出成果。请核实项目归属。"
-			} else if strings.HasSuffix(v.Name, "_registry-data") {
-				reason = "可能存放本地镜像仓库的制品，即使没有容器引用也建议保留。"
+		large := u.Size >= 128<<20 || old && u.Size >= 16<<20
+		// Large anonymous IDs remain grouped after the first five. Keep
+		// project volumes attributable even after a newer volume appears.
+		identified := v.project() != "" || v.logical() != "" || v.kind() != ""
+		if validVolumeName(v.Name) && (identified || large && (listed < 5 || !anonymousVolume.MatchString(v.Name))) {
+			ref := "引擎未报告容器引用数。"
+			prefix, risk := "引用未知卷 · ", "keep"
+			if free {
+				ref = "上次统计时容器引用数为 0。"
+				prefix, risk = "未挂载卷 · ", "review"
+			} else if u.RefCount != nil && *u.RefCount > 0 {
+				ref = fmt.Sprintf("上次统计时有 %d 个容器引用。", *u.RefCount)
+				prefix = "已引用卷 · "
 			}
-			if old {
-				reason = "创建于 " + created.Format("2006-01-02") + "。" + reason
+			i := dockerItem(path, "volume:"+v.Name, prefix+v.Name, risk, "", u.Size)
+			emit(v.describe(i, ref))
+			if free {
+				listed++
 			}
-			add("volume:"+v.Name, "未挂载卷 · "+strings.TrimSpace(v.Name), "review", reason, u.Size)
-			listed++
-		} else {
+		} else if free {
 			unused += u.Size
 			other++
+		} else {
+			retained += u.Size
 		}
 	}
 	add("volumes-free", fmt.Sprintf("其他未挂载卷 · %d 个", other), "review",

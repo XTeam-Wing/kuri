@@ -19,6 +19,8 @@ import (
 )
 
 type Item struct {
+	VolumeCreated int64               `json:"volumeCreated,omitempty"`
+	Owner         string              `json:"owner,omitempty"`
 	ManualAllowed bool                `json:"manualAllowed,omitempty"`
 	TreeCheck     string              `json:"treeCheck,omitempty"`
 	Ignored       int                 `json:"ignored,omitempty"`
