@@ -4,9 +4,9 @@
 window.autoBoard=(()=>{
  let current={phase:'scanning',version:'',rows:[],message:'正在读取本机磁盘与项目记录…'};
  let epoch=0,controller,expires=0,seen='',automatic=false,stopped=false;
- let expiresTimer,progressTimer;
+ let expiresTimer,progressTimer,started=Date.now(),tempGroups=[];
  function draw(next){
-  current=next;
+  current={...next,started,tempGroups};
   if(page==='auto')window.kuriAuto.render(current)
  }
  const update=changes=>draw({...current,...changes});
@@ -16,7 +16,7 @@ window.autoBoard=(()=>{
  }
  function invalidate(){
   if(current.phase==='moving')return;
-  interrupt();seen='';expires=0;stopped=false;
+  interrupt();seen='';expires=0;stopped=false;started=Date.now();tempGroups=[];
   scanning('正在更新审核清单…')
  }
  function enter(){
@@ -35,12 +35,14 @@ window.autoBoard=(()=>{
   clearTimeout(expiresTimer);
   expiresTimer=setTimeout(expired,expires-Date.now()+100)
  }
- const scanning=message=>draw({phase:'scanning',version:'',rows:[],message});
+ const scanning=(message,stage='scan')=>draw({phase:'scanning',stage,version:'',rows:[],message});
  function observe(s){
   if(!s||stopped||current.phase==='moving'||current.phase==='done')return;
   if(s.scanning){
    if(seen)invalidate();
-   scanning('正在核对应用缓存、容器和 Git 工作树，已发现 '+s.items.length+' 项。');
+   if(s.started>0)started=s.started*1000;
+   const count=(s.scanItems||s.items||[]).length;
+   scanning(count?'已发现 '+count+' 项，正在检查应用缓存和开发目录':'正在检查应用缓存、工作树和容器资源');
    return
   }
   if(s.busy||s.analyzing)return;
@@ -59,15 +61,15 @@ window.autoBoard=(()=>{
   const payload=automatic&&providers.payload();
   let notice=scanWarning;
   try{
-   scanning('正在归类临时目录，核对来源和所属项目…');
+   scanning('正在核对临时文件的来源和所属项目','organize');
    for(;;){
     const data=await window.kuriOrganize.read();
     if(!safe())return;
-    if(!data.scanning)break;
+    if(!data.scanning){tempGroups=(data.groups||[]).filter(g=>g.area==='temp');break}
     await new Promise(resolve=>setTimeout(resolve,900));
     if(!safe())return
    }
-   scanning('正在核对独占空间、文件身份和旧工作树产物…');
+   scanning('正在核对独占空间、文件身份和工作树产物','verify');
    const plan=await api('/api/auto/plan',{},signal);
    if(!safe())return;
    if(!plan.ticket||!Array.isArray(plan.rows))throw Error('清单不完整，请重新分析。');
@@ -76,10 +78,10 @@ window.autoBoard=(()=>{
    const rows=plan.rows;
    if(payload)for(const row of rows)row.selected=false;
    const mode=payload?providers.label(payload.provider):'基础规则';
-   draw({phase:'analyzing',version:plan.ticket,rows,total:plan.total,completed:0,
-    message:payload?'正在使用 '+mode+' 评估去标识的用途、活动和重建成本。':'正在整理审核清单…'});
-   if(!payload)return ready('基础规则已推荐 '+rows.filter(r=>r.selected).length+' 项。可全选当前筛选下的清理项。'+notice);
    const priority=plan.priority??plan.total;
+   draw({phase:'analyzing',version:plan.ticket,rows,total:priority,completed:0,
+    message:payload?'正在使用 '+mode+' 评估去标识的用途、活动和重建成本。':'正在整理审核清单…'});
+   if(!payload)return ready('基础规则已推荐 '+rows.filter(r=>r.selected).length+' 项。'+notice);
    if(priority===0&&plan.total)ready('暂无自动预选项。可全选可清理项，AI 正在补充用途。',true);
    const byID=new Map(rows.map(r=>[r.id,r]));
    let completed=0,warning='';
@@ -139,6 +141,7 @@ window.autoBoard=(()=>{
   interrupt();
   const ticket=current.version;
   operation=true;
+  started=Date.now();
   draw({phase:'moving',version:ticket,rows:[],completed:0,total:ids.length,moved:0,message:'逐项核对目标，跳过已变化或无法核实的内容。'});
   async function progress(){
    if(current.phase!=='moving')return;
@@ -154,7 +157,7 @@ window.autoBoard=(()=>{
    const msg='已永久删除 '+result.moved+' 项。'+(result.failed.length?'有未完成的项目，请核对下方原因。':'');
    draw({phase:'done',version:ticket,rows:[],...result,message:msg});
    if(page!=='auto')toast(msg)
-  }catch(error){update({phase:'error',message:error.message+' 可在清理记录中核对是否已有项目完成。'})}
+  }catch(error){update({phase:'error',executionError:true,message:error.message+' 可在清理记录中核对是否已有项目完成。'})}
   finally{
    clearTimeout(progressTimer);
    operation=false;selected.clear();refresh()

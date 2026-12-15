@@ -3,14 +3,16 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>栗子 Kuri</title>
+<link rel="preload" as="image" href="forest.png">
 <link rel="icon" href="icon.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="treemap.css"><link rel="stylesheet" href="organize.css">
 <link rel="stylesheet" href="providers.css"><link rel="stylesheet" href="recovery.css"><link rel="stylesheet" href="autopilot.css">
-<script defer src="icons.js"></script><script defer src="treemap.js"></script><script defer src="providers.js"></script><script defer src="force.js"></script><script defer src="app.js"></script><script defer src="organize.js"></script><script defer src="recovery.js"></script><script defer src="autopilot.js"></script><script defer src="auto-flow.js"></script>
+<link rel="stylesheet" href="scan-activity.css"><link rel="stylesheet" href="brand.css">
+<script defer src="icons.js"></script><script defer src="treemap.js"></script><script defer src="providers.js"></script><script defer src="force.js"></script><script defer src="app.js"></script><script defer src="organize.js"></script><script defer src="recovery.js"></script><script defer src="scan-activity.js"></script><script defer src="scene.js"></script><script defer src="autopilot.js"></script><script defer src="auto-flow.js"></script>
 </head>
 <body>
 <header id="header">
-  <div class="brand"><img src="icon.png" alt="">栗子<span>Kuri</span></div>
-  <nav aria-label="功能导航"><button data-page="auto" class="active"><i data-icon="spark"></i>自动清理</button><button data-page="home"><i data-icon="disk"></i>扫描明细</button><button data-page="organize"><i data-icon="cache"></i>AI 归类</button><button data-page="map"><i data-icon="map"></i>空间地图</button><button data-page="log"><i data-icon="clock"></i>清理记录</button></nav>
+  <div class="brand"><img src="icon.png" alt=""><b>栗子</b><span>Kuri</span></div>
+  <nav aria-label="功能导航"><button data-page="auto" class="active" aria-pressed="true"><i data-icon="spark"></i>自动清理</button><button data-page="home"><i data-icon="disk"></i>扫描明细</button><button data-page="organize"><i data-icon="cache"></i>AI 归类</button><button data-page="map"><i data-icon="map"></i>空间地图</button><button data-page="log"><i data-icon="clock"></i>清理记录</button></nav>
   <div class="tools"><button id="scan" hidden><i data-icon="refresh"></i><span>重新扫描</span></button><button id="organizeRefresh" hidden><i data-icon="refresh"></i><span>刷新归类</span></button><button id="settings" aria-label="AI 服务设置" title="AI 服务设置"><i data-icon="settings"></i></button></div>
 </header>
 <main>

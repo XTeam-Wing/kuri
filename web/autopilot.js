@@ -5,9 +5,6 @@ window.kuriAuto=(()=>{
  const labels={all:'全部',yes:'推荐清理',maybe:'需复核',manual:'手动删除',hold:'仅分析',picked:'已选'};
  const icons={cache:'cache',artifact:'git',temp:'folder',protected:'guard'};
  const kinds={cache:'缓存',artifact:'工作树产物',temp:'临时项',protected:'受保护'};
- const headings={scanning:'正在扫描',analyzing:'正在分析',ready:'待审核清单',moving:'正在永久删除',done:'处理结果',error:'未能完成'};
- const steps=['扫描','分析','待审核','执行'];
- const index={scanning:0,analyzing:1,ready:2,moving:3,done:4,error:-1};
  const n=x=>Number(x||0).toLocaleString('zh-CN');
  const total=(items,key='private')=>items.reduce((s,r)=>s+Math.max(0,Number(r[key])||0),0);
  function rank(r){
@@ -66,15 +63,15 @@ window.kuriAuto=(()=>{
  }
  function mount(){
   root().innerHTML=`
-   <div class="au-head">
-    <section id="auScene"><div class="sky"></div><div id="auMetric"></div></section>
-    <section class="au-flow"><div id="auSteps"></div><div id="auStatus" role="status"></div><div id="auActions"></div></section>
-   </div>
+   ${window.kuriScene.template()}
+   <div class="au-stage-body">
+   <section id="scanActivity" aria-label="实时扫描数据" hidden></section>
    <section class="au-panel">
     <div class="au-tools"><div id="auTabs"></div><label class="search">${ico('search')}<input type="search" id="auSearch" autocomplete="off" placeholder="搜索项目或路径" aria-label="搜索项目或路径"></label></div>
     <div id="auShortcuts" hidden></div>
     <div id="auRows"></div>
    </section>
+   </div>
    <div class="au-foot" id="auFoot"></div>`;
   $('auSearch').oninput=e=>{filter=e.target.value.trim().toLowerCase();shown=chunk;paintList(true);paintTools()};
   root().addEventListener('click',onClick);
@@ -82,29 +79,19 @@ window.kuriAuto=(()=>{
  }
  const action=(name,text,icon='',style='mini',disabled=false)=>'<button class="'+style+'" data-au="'+name+'" '+(disabled?'disabled':'')+'>'+(icon?ico(icon):'')+text+'</button>';
  function paintHead(){
-  const {phase,message,completed,total:count,failed,moved}=plan;
-  const progress=phase==='scanning'||phase==='analyzing'||phase==='moving';
-  const current=index[phase];
   const picks=selectedRows();
-  const canReview=all.filter(r=>rank(r)==='maybe'&&!checked.has(r.id)).length;
-  const ai=all.filter(r=>r.ai&&r.provider&&r.provider!=='rules').length;
-  const value=phase==='done'?n(moved)+' <small>项已永久删除</small>':phase==='error'||phase==='scanning'&&!completed?'—':progress?
-   n(completed)+' <small>'+(count?' / '+n(count):'项')+'</small>':size(uniqueBytes(picks)).replace(' ',' <small>')+'</small>';
-  const note=ready?'已选 '+n(picks.length)+' 项'+(canReview?' · 另有 '+n(canReview)+' 项需复核':' · 确认后永久删除'):
-   phase==='done'?(failed?.length?'未完成 '+n(failed.length)+' 条 · 请核对下方原因':'已删除项无法恢复'):
-   phase==='moving'?'已删除 '+n(moved)+' 项 · 完成当前项后可停止':'审核并确认后才会永久删除';
-  render('auMetric','<span>'+(ready?'已选项目 · 独占空间':headings[phase]||'自动清理')+'</span><strong>'+value+'</strong><span>'+note+'</span>');
-  render('auSteps',steps.map((text,i)=>'<span class="'+(i<current?'past':i===current?'now':'')+'"><b>'+(i<current?ico('check'):i+1)+'</b>'+text+'</span>').join('<i></i>'));
-  const fallback=ready?'已选中推荐项，可调整清理范围。':phase==='done'?'本次处理已结束。已删除的项目无法恢复。':phase==='error'?'本次分析未完成，请重新分析。':'正在核对目录与文件身份。';
-  render('auStatus','<span>'+esc(message||fallback)+'</span>'+(progress?'<progress aria-label="处理进度" '+(count>0?'max="'+Number(count)+'" value="'+Number(completed||0)+'"':'')+'></progress>':''));
-  const modelNote=ai?'AI 已总结 '+n(ai)+' 项':'基础规则';
-  render('auActions',(progress||plan.background&&ready?
-   action('stop',phase==='moving'?'停止执行':phase==='scanning'?'停止扫描':'停止分析','','mini',locked):
-   action('refresh','重新分析','refresh','mini',locked))+
-   (!progress?'<button data-au="settings" class="link" title="启用自动分析后按批发送去标识的归类证据，可能产生费用">'+ico('settings')+'AI 服务设置</button>':'')+
-   '<span class="au-mode">'+ico(ai?'spark':'guard')+modelNote+'</span>')
+  window.kuriScene.paint(plan,{
+   ready,locked,action,selected:picks.length,bytes:uniqueBytes(picks),
+   manual:all.filter(r=>rank(r)==='maybe'&&!checked.has(r.id)).length,
+   ai:all.filter(r=>r.ai&&r.provider&&r.provider!=='rules').length
+  })
  }
  function paintTools(){
+  root().querySelector('.au-tools').hidden=!ready||!all.length;
+  if(!ready||!all.length){
+   $('auShortcuts').hidden=true;
+   return
+  }
   const counts={all:all.length,yes:0,maybe:0,manual:0,hold:0,picked:checked.size};
   for(const r of all)counts[rank(r)]++;
   render('auTabs',Object.keys(labels).filter(k=>ready||k!=='picked').map(k=>
@@ -119,11 +106,8 @@ window.kuriAuto=(()=>{
    (counts.yes?action('recommend','仅选推荐','','link',locked):'')+action('clear','清空选择','','link',!checked.size||locked);
   const selected='<span class="au-sel">已选 <b>'+n(checked.size)+'</b> 项'+(forced?' · 含 '+n(forced)+' 项强删':manual?' · 含 '+n(manual)+' 项需复核':'')+'</span>';
 
-  const note=plan.phase==='done'||plan.phase==='error'?'已删除的项目未经过废纸篓，无法恢复。':
-   plan.phase==='moving'?'可停止后续操作，已经删除的项目无法恢复。':'此阶段只分析，不删除。确认后所选项目会永久删除，无法恢复。';
-  render('auFoot',ready?pick+notice+'<span class="spacer"></span>'+selected+'<span class="au-gain">'+size(uniqueBytes(selectedRows()))+'</span>'+
-   action('confirm',forced?'核对并删除':'一键清理',forced?'trash':'wand',forced?'gold with-force':'gold',!checked.size||!plan.version||plan.expired&&forced!==checked.size||locked):
-    '<span class="au-sel">'+note+'</span>'+(plan.phase==='done'||plan.phase==='error'?'<span class="spacer"></span>'+action('log','清理记录','clock','link'):''))
+  render('auFoot',pick+notice+'<span class="spacer"></span>'+selected+'<span class="au-gain">'+size(uniqueBytes(selectedRows()))+'</span>'+
+   action('confirm',forced?'核对并删除':'一键清理',forced?'trash':'wand',forced?'gold with-force':'gold',!checked.size||!plan.version||plan.expired&&forced!==checked.size||locked))
  }
  // Only the server's individually reviewed worktree files qualify. Never
  // infer eligibility from a suffix, a folder prefix or a model response.
@@ -179,11 +163,14 @@ window.kuriAuto=(()=>{
   const tag='<span class="au-tag '+g.bucket+'">'+labels[g.bucket]+'</span>';
   const files=multi?'<button class="au-more" data-expand="'+g.index+'" aria-expanded="'+open+'">'+
    (ready&&!hold?'已选 '+n(count)+' / ':'')+n(g.items.length)+' 项'+(count&&count!==g.items.length?' · 已选 '+size(total(selected)):'')+ico('down')+'</button>':'';
+  const icon=rowsByID.get(r.itemID)?.icon;
+  const glyph=r.kind==='artifact'?(r.tag==='压缩包'?'archive':'package'):
+    r.kind==='temp'?'folder':icon&&/^[a-z0-9-]+$/.test(icon)?icon:tree?'git':volume?'docker':icons[r.kind]||'folder';
   const contents=[r.purpose,why,r.impact].filter((s,i,a)=>s&&s!==g.name&&a.indexOf(s)===i);
   const detail=multi&&open?'<div class="au-files">'+g.items.map((file,i)=>
    '<div>'+selector(g,i)+'<div><bdi>'+esc(file.name)+'</bdi>'+pathText(file.path)+(!uniqueReason?'<small>'+esc(file.reason)+'</small>':'')+
    (commonAI?'':aiText(file))+'</div><span>'+size(file.private)+'<small>'+when(file)+'</small></span></div>').join('')+'</div>':'';
-  return '<article class="au-group '+(count?'au-picked':'')+'"><div class="au-line">'+selector(g)+appIcon(manual?(tree?'git':volume?'docker':'folder'):icons[r.kind]||'guard')+
+  return '<article class="au-group '+(count?'au-picked':'')+'"><div class="au-line">'+selector(g)+appIcon(glyph)+
    '<div class="au-core"><div class="au-title"><strong>'+esc(g.name)+'</strong>'+tag+
    (g.owner?'<span class="au-origin" title="'+esc(g.owner)+'">'+esc(g.owner)+'</span>':'')+files+'</div>'+
    (multi&&g.path?'<div class="au-parent">所在位置 '+pathText(g.path)+'</div>':pathText(g.path))+(contents.length?'<div class="au-reason">'+contents.map(esc).join(' · ')+'</div>':'')+
@@ -199,19 +186,28 @@ window.kuriAuto=(()=>{
   groups=collect(all.filter(r=>(tab==='all'||(tab==='picked'?checked.has(r.id):rank(r)===tab))&&
     (!filter||[r.owner,r.name,r.path,r.purpose,r.reason].join(' ').toLowerCase().includes(filter))));
   let body=groups.slice(0,shown).map(groupHTML).join('');
-  if(!all.length&&plan.phase==='scanning'){
-   body='<div class="au-scanning" role="status"><i class="spin">'+ico('refresh')+'</i><strong>正在扫描磁盘</strong>'+
-    '<span>正在核对缓存、工作树和临时文件。生成清单后，由你决定删除哪些项目。</span></div>'
-  }
   if(groups.length>shown)body+=action('more','再显示 '+Math.min(chunk,groups.length-shown)+' 组','','mini au-next');
-  const empty=filter||tab!=='all'?'没有符合条件的项目。':plan.phase==='done'?'本次处理已结束。已删除的项目未经过废纸篓，无法恢复。':
-   plan.phase==='error'?'请根据提示重新分析。':plan.phase==='moving'?'正在逐项核对并永久删除，可停止后续操作。':ready?'没有可供审核的项目。':'正在整理清单…';
-  render('auRows',failures+(body||'<div class="emptymsg">'+empty+'</div>'));
+  if(!body&&!problems){
+   const moving=plan.phase==='moving',done=plan.phase==='done',error=plan.phase==='error';
+   const filtered=all.length>0;
+   const title=moving?'正在逐项核对文件':done?'清理结束':error?'本次操作已暂停':filtered?'没有匹配项':'没有需要审核的项目';
+   const note=moving?'已删除 '+n(plan.moved)+' 项。停止后，尚未处理的项目会保留。':
+    done?'部分应用会在下次启动时重新生成缓存。':error?(plan.executionError?'请在清理记录里核对已完成的操作。':'尚未删除文件。可以重新分析，或查看已有扫描明细。'):
+    filtered?'试试其他关键词，或清除筛选条件。':'可以前往空间地图，按目录查看磁盘用量。';
+   const next=done||plan.executionError?action('log','查看清理记录','clock'):moving?'':error?action('home','查看扫描明细','disk'):
+    filtered?action('clear-filter','清除筛选','refresh'):action('open-map','打开空间地图','map');
+   body='<div class="k-empty"><div class="k-seal">'+(moving?ico('refresh'):done?ico('check'):error?ico('info'):filtered?ico('search'):kuriScene.acorn)+'</div>'+
+    '<strong>'+title+'</strong><p>'+note+'</p>'+next+'</div>'
+  }
+  const log=problems?action('log','查看清理记录','clock','mini k-log'):'';
+  render('auRows',failures+body+log);
   for(const checkbox of $('auRows').querySelectorAll('[data-partial]'))checkbox.indeterminate=true;
   if(reset)$('auRows').scrollTop=0
  }
  function paint(reset=false){
-  paintHead();paintList(reset);paintTools()
+  paintHead();
+  if(plan.phase==='scanning'||plan.phase==='analyzing')return;
+  paintList(reset);paintTools()
  }
  function choose(items,on){
   if(!ready||locked)return;
@@ -280,6 +276,8 @@ window.kuriAuto=(()=>{
  function onClick(e){
   const button=e.target.closest('button');
   if(!button||button.disabled)return;
+  if(button.dataset.au==='explain-scan')return show('分析说明','<p>'+esc(plan.message)+'</p>',[['知道了',closeDialog,'gold']]);
+  if(button.dataset.au==='open-map')return switchPage('map');
   if(button.dataset.quick){
    const files=oldFiles(button.dataset.quick);
    return choose(files,!files.every(r=>checked.has(r.id)))
@@ -295,7 +293,7 @@ window.kuriAuto=(()=>{
    else toast('项目已更新，请重新分析。');
    return
   }
-  if(button.dataset.filter){tab=button.dataset.filter;shown=chunk;paintList(true);paintTools();return}
+  if(button.dataset.filter){tab=button.dataset.filter;shown=chunk;paintList(true);paintTools();window.kuriScene.reveal($('auRows'));return}
   if(button.dataset.expand!==undefined){
    const g=groups[Number(button.dataset.expand)];
    if(!g)return;
@@ -303,6 +301,8 @@ window.kuriAuto=(()=>{
    paintList();return
   }
   switch(button.dataset.au){
+   case 'home':return switchPage('home');
+   case 'clear-filter':tab='all';filter='';$('auSearch').value='';shown=chunk;paint(true);return;
    case 'all':{
     const available=bulkRows();
     return choose(available,!available.every(r=>checked.has(r.id)))

@@ -92,6 +92,7 @@ function setText(node,value){
 }
 function switchPage(next,path){
  if(!state||next===page&&!path)return;
+ if(page==='auto'&&next!=='auto')window.kuriScene?.pause();
  if(page==='map'&&next!=='map')window.kuriMap.close();
  if(page==='organize'&&next!=='organize')window.kuriOrganize.close();
  page=next;
@@ -103,6 +104,7 @@ function switchPage(next,path){
   button.classList.toggle('active',isActive);button.setAttribute('aria-pressed',isActive);
   $(button.dataset.page+'Page').hidden=!isActive
  }
+ window.kuriScene?.navigate(next);
  if(page==='auto')window.autoBoard?.enter();
  if(page==='map')window.kuriMap.open(path);
  if(page==='organize')window.kuriOrganize.open();

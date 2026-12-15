@@ -174,7 +174,7 @@ static void installMenu(void) {
     window.titlebarAppearsTransparent = YES;
     if (@available(macOS 11, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
     window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    window.backgroundColor = [NSColor colorWithSRGBRed:23./255 green:24./255 blue:31./255 alpha:1];
+    window.backgroundColor = [NSColor colorWithSRGBRed:17./255 green:17./255 blue:24./255 alpha:1];
     window.minSize = NSMakeSize(MIN(910, size.width), MIN(650, size.height));
     window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
     [window setFrame:NSMakeRect(round(NSMidX(visible)-size.width/2), round(NSMidY(visible)-size.height/2),

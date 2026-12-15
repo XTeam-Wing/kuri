@@ -49,7 +49,18 @@ type snapshot struct {
 	Error      string        `json:"error,omitempty"`
 	Docker     string        `json:"docker"`
 }
+
+// The live panel counts only this scan's observations. An older snapshot
+// can stay visible on the details page without inflating the live totals.
+type scanMetric struct {
+	Group   string `json:"group"`
+	Size    int64  `json:"size"`
+	Private int64  `json:"private"`
+	Files   int64  `json:"files"`
+	Host    bool   `json:"host,omitempty"`
+}
 type app struct {
+	scanningItems      map[string]advice.Item
 	forcePlan          *forcePlan
 	autoReview         *autoReview
 	autoMemo           map[autoEvidence]autoAssessment
@@ -180,6 +191,7 @@ func (instance *app) start() bool {
 	instance.last.Error = ""
 	instance.last.Docker = "正在读取本机容器"
 	fresh := make(map[string]advice.Item, len(previous))
+	instance.scanningItems = fresh
 	emit := func(item advice.Item) {
 		instance.mu.Lock()
 		defer instance.mu.Unlock()
@@ -217,6 +229,7 @@ func (instance *app) start() bool {
 			return
 		}
 		instance.last.Scanning = false
+		instance.scanningItems = nil
 		if ctx.Err() != nil {
 			instance.watch.Reset()
 			instance.items = previous
@@ -278,6 +291,7 @@ func disk(home string) (uint64, uint64) {
 }
 
 type state struct {
+	ScanItems []scanMetric `json:"scanItems"`
 	snapshot
 	Free     uint64    `json:"free"`
 	Capacity uint64    `json:"capacity"`
@@ -292,6 +306,12 @@ func (instance *app) state() state {
 	total, free := disk(instance.home)
 	current := state{snapshot: instance.last, Capacity: total, Free: free, Home: instance.home, Busy: instance.busy, History: append([]receipt{}, instance.history...)}
 	current.Items = instance.list()
+	if current.Scanning {
+		current.ScanItems = make([]scanMetric, 0, len(instance.scanningItems))
+		for _, i := range instance.scanningItems {
+			current.ScanItems = append(current.ScanItems, scanMetric{Group: i.Group, Size: i.Size, Private: i.Private, Files: i.Files, Host: i.Group == "docker" && filepath.Base(i.Path) == "data.img"})
+		}
+	}
 	return current
 }
 

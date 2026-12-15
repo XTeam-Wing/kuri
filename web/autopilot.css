@@ -1,31 +1,7 @@
-#autoPage{height:100%;padding:4px 25px 0;display:grid;grid-template-rows:auto minmax(0,1fr) 68px}
+#autoPage{height:100%;display:grid}
 #autoPage svg{width:16px;height:16px;flex:none}
-.au-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(445px,1.12fr);gap:14px;margin-bottom:15px}
-#auScene,.au-flow,.au-panel{background:#202129;border-radius:16px;border:1px solid #ffffff0d;min-width:0}
-#auScene{position:relative;isolation:isolate;overflow:hidden;background:#181831;display:flex;align-items:center;padding:17px 23px}
-#auScene .sky:before{height:102%;top:-1%;right:0}
-#auScene .sky:after{background:linear-gradient(90deg,#17192fe3 0%,#181930b8 34%,transparent 63%)}
-#auMetric{display:grid;gap:6px;color:#d9d7e9;font-size:13px;line-height:1.4}
-#auMetric strong{font:620 clamp(36px,5.4vh,56px)/1.08 Kuri,-apple-system,sans-serif;color:#fffaf6;letter-spacing:-1px}
-#auMetric small{font:550 .48em -apple-system,sans-serif;letter-spacing:0}
-#auMetric span:last-child{font-size:12px;color:#c1c1d5}
-.au-flow{padding:17px 20px;display:flex;flex-direction:column;justify-content:space-between;gap:11px}
-#auSteps,#auSteps span,#auSteps b,#auActions,.au-mode,.au-tools,#auTabs,#autoPage .search,.au-foot,.au-title,.au-ai,.au-more,.au-foot .link{display:flex;align-items:center}
-#auSteps{gap:9px}
-#auSteps i{height:1px;flex:1;background:#414251}
-#auSteps span{gap:7px;color:#9c9fb0;font-size:13px;font-weight:510}
-#auSteps b{justify-content:center;width:23px;height:23px;font-size:12px;font-weight:550;border-radius:50%;color:#bfbfd0;background:#343644}
-#auSteps .past{color:#d4dbde}
-#auSteps .past b{background:#214038;color:var(--green)}
-#auSteps .past+i{background:#40655c}
-#auSteps .now{color:#ffc086}
-#auSteps .now b{background:#ffb26f;color:#312113;box-shadow:0 0 0 4px #ffb26f13}
-#auStatus{font-size:12.5px;line-height:1.55;color:#c3c6d6;overflow-wrap:anywhere;max-height:60px;overflow:auto}
-#auStatus progress{display:block;height:7px;accent-color:var(--accent);width:100%;margin-top:6px}
-#auActions{gap:12px}
-#auActions button{display:flex;align-items:center;gap:6px;height:29px;font-size:12px;border-radius:7px;padding:0 11px}
-#auActions .link{padding-inline:0}
-.au-mode{gap:5px;color:#c2b2f2;font-size:12px;margin-left:auto}
+.au-tools,#auTabs,#autoPage .search,.au-foot,.au-title,.au-ai,.au-more,.au-foot .link{display:flex;align-items:center}
+.au-panel{min-width:0;border:1px solid #ffffff10}
 .au-panel{overflow:hidden;display:flex;flex-direction:column}
 .au-tools{padding:12px 17px;gap:8px;justify-content:space-between;border-bottom:1px solid var(--line)}
 #auShortcuts{display:flex;align-items:center;gap:12px;padding:7px 22px;background:#252630;border-bottom:1px solid var(--line);font-size:12px;color:#b3b6c8;flex-wrap:wrap}
@@ -86,11 +62,6 @@
 .au-files small{margin-top:4px;display:block;color:#bcbdd2;font-size:11px}
 .au-files .au-path{font-size:11px}
 .au-next{margin:17px auto}
-.au-scanning{display:grid;place-items:center;align-content:center;gap:10px;text-align:center;min-height:100%;padding:22px;color:#aeb2c7;font-size:13px;line-height:1.6}
-.au-scanning strong{font-weight:570;color:var(--ink);font-size:16px}
-.au-scanning i{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:#44342b;color:#ffbb81}
-#autoPage .au-scanning svg{width:22px;height:22px}
-@media(prefers-reduced-motion:no-preference){.au-scanning svg{animation:rotate 1.6s linear infinite}}
 .au-foot{gap:12px;font-size:13px}
 .au-foot .link{gap:6px}
 .au-sel{color:#c2c3d3}
@@ -104,20 +75,11 @@
 @media(max-width:1040px){
  #auShortcuts{padding:6px 14px;gap:7px;font-size:11.5px}
  #auShortcuts [data-quick]{padding:0 7px}
- #autoPage{padding-inline:18px}
- .au-head{grid-template-columns:minmax(0,1fr) minmax(423px,1.08fr);gap:11px}
- #auScene{padding-inline:17px}
- .au-flow{padding:14px 15px}
- #auSteps{gap:7px}
  #auTabs button{padding-inline:9px}
  .au-line{gap:10px;padding-inline:15px}
  #autoPage .search input{width:120px}
 }
 @media(max-height:715px){
- #autoPage{grid-template-rows:auto minmax(0,1fr) 59px}
- .au-head{margin-bottom:11px}
- #auScene{padding-block:12px}
- .au-flow{gap:8px;padding-block:12px}
  .au-tools{padding-block:8px}
  .au-line{padding-block:12px}
 }
