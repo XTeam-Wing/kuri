@@ -70,6 +70,17 @@ func TestGoBuild(t *testing.T) {
 	}
 }
 
+func TestTempAliases(t *testing.T) {
+	s := newSnapshot(home)
+	s.extra = []string{"/private/tmp", "/private/var/folders/xy/demo/t"}
+	s.Complete = true
+	s.track("/tmp/a/cache", false)
+	s.track("/System/Volumes/Data/private/var/folders/xy/demo/T/launch/work", true)
+	if s.Reason("/private/tmp/a") == "" || s.Reason("/var/folders/xy/demo/T/launch") == "" || s.Reason("/tmp/another") != "" {
+		t.Fatal("temporary root boundaries are inconsistent")
+	}
+}
+
 func TestIncomplete(t *testing.T) {
 	for _, stream := range []string{
 		"", "p1\x00\nf2\x00n/usr/local/bin/test\x00\n", "pBAD\x00\n", "fcwd\x00n/tmp\x00\n",

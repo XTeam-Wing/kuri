@@ -26,6 +26,7 @@ type receipt struct {
 	Restored    int64  `json:"restored"`
 	Worktree    bool   `json:"worktree,omitempty"`
 	Artifact    bool   `json:"artifact,omitempty"`
+	Temporary   bool   `json:"temporary,omitempty"`
 }
 type outcome struct {
 	Moved  int      `json:"moved"`
@@ -66,7 +67,9 @@ func (instance *app) release() {
 	instance.mu.Lock()
 	defer instance.mu.Unlock()
 	instance.busy = false
+	instance.manual = nil
 	instance.artifactRun = artifactProgress{}
+	instance.resetOrganizer()
 }
 
 func (instance *app) trash(ctx context.Context, input request) (outcome, error) {
@@ -144,7 +147,11 @@ func (instance *app) restore(id string) error {
 		}
 		rel, err := filepath.Rel(instance.home, rec.Path)
 		parent, resolveErr := filepath.EvalSymlinks(filepath.Dir(rec.Path))
-		if err != nil || rel == "." || !filepath.IsLocal(rel) || filepath.Clean(rec.Path) != rec.Path || resolveErr != nil || parent != filepath.Dir(rec.Path) || filepath.Dir(rec.Destination) != filepath.Join(instance.home, ".Trash") {
+		allowed := err == nil && rel != "." && filepath.IsLocal(rel)
+		if rec.Temporary {
+			allowed = !rec.Worktree && trustedParent(instance.tempRoots(), filepath.Dir(rec.Path))
+		}
+		if !allowed || filepath.Clean(rec.Path) != rec.Path || resolveErr != nil || parent != filepath.Dir(rec.Path) || filepath.Dir(rec.Destination) != filepath.Join(instance.home, ".Trash") {
 			return errors.New("原位置不可用，请在访达中检查废纸篓")
 		}
 		trashRoot, err := filepath.EvalSymlinks(filepath.Dir(rec.Destination))
@@ -168,6 +175,8 @@ func (instance *app) restore(id string) error {
 			return errors.New("无法安全恢复，请在访达中检查原位置与废纸篓")
 		}
 		rec.Restored = time.Now().Unix()
+		instance.manual = nil
+		instance.resetOrganizer()
 		instance.pending = nil
 		instance.artifactPlan = nil
 		instance.watch.Reset()

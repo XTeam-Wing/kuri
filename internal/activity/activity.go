@@ -29,6 +29,7 @@ const (
 type Snapshot struct {
 	Complete bool
 	home     string
+	extra    []string
 	seed     maphash.Seed
 	paths    map[uint64]flags
 	building bool
@@ -41,7 +42,19 @@ func newSnapshot(home string) *Snapshot {
 // Load uses the current user's local descriptor table and executable names.
 // No process arguments, environment variables or user file contents are read.
 func Load(ctx context.Context, home string) *Snapshot {
+	return LoadWithRoots(ctx, home)
+}
+
+// LoadWithRoots also indexes descriptors under trusted temporary roots.
+// Never accept a client-provided root or retain actual descriptor names.
+func LoadWithRoots(ctx context.Context, home string, roots ...string) *Snapshot {
 	s := newSnapshot(home)
+	for _, root := range roots {
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root || root == "/" {
+			return s
+		}
+		s.extra = append(s.extra, normalize(root))
+	}
 	if !filepath.IsAbs(home) || home == "/" || filepath.Clean(home) != home || ctx.Err() != nil {
 		return s
 	}
@@ -83,19 +96,35 @@ func normalize(path string) string {
 	if strings.HasPrefix(p, "/system/volumes/data/") {
 		p = strings.TrimPrefix(p, "/system/volumes/data")
 	}
+	if strings.HasPrefix(p, "/tmp/") || strings.HasPrefix(p, "/var/folders/") {
+		p = "/private" + p
+	}
 	return p
+}
+
+func (s *Snapshot) boundary(path string) string {
+	if strings.HasPrefix(path, s.home+"/") {
+		return s.home
+	}
+	for _, root := range s.extra {
+		if strings.HasPrefix(path, root+"/") {
+			return root
+		}
+	}
+	return ""
 }
 
 func (s *Snapshot) track(path string, cwd bool) {
 	p := normalize(path)
-	if !strings.HasPrefix(p, s.home+"/") {
+	root := s.boundary(p)
+	if root == "" {
 		return
 	}
 	kind := openFile
 	if cwd {
 		kind = workingTree
 	}
-	for len(p) > len(s.home) {
+	for len(p) > len(root) {
 		// Only salted hashes survive the scan.
 		h := maphash.String(s.seed, p)
 		seen := s.paths[h]
@@ -189,7 +218,7 @@ func (s *Snapshot) Reason(path string) string {
 		return "未能完整检查本机占用情况，已排除批量选择。"
 	}
 	p := normalize(path)
-	if !strings.HasPrefix(p, s.home+"/") {
+	if s.boundary(p) == "" {
 		return ""
 	}
 	if s.building && p == s.home+"/library/caches/go-build" {

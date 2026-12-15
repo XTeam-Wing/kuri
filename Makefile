@@ -24,7 +24,7 @@ check:
 	go test -race -shuffle=on ./...
 	@for file in web/*.js; do node --check "$$file" || exit 1; done
 	@for file in scripts/*.sh; do bash -n "$$file" || exit 1; done
-	@python3 -c 'from pathlib import Path; p=Path("internal/localmodel/qwen.py"); compile(p.read_bytes(),str(p),"exec")'
+	python3 -I -B internal/localmodel/test_qwen.py
 
 package-macos:
 	$(BUILD) package "$(ARCH)" "$(OUT)"

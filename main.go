@@ -27,10 +27,15 @@ import (
 	"kuri/internal/advice"
 	"kuri/internal/changes"
 	"kuri/internal/desktop"
+	"kuri/internal/tempfiles"
 )
 
 //go:embed web
 var assets embed.FS
+
+// Refresh older snapshots even when recently written. They have no
+// distinction between keep advice and single-directory eligibility.
+const snapshotSchema = 5
 
 type snapshot struct {
 	CloudError string        `json:"cloudError,omitempty"`
@@ -63,6 +68,7 @@ type app struct {
 	trees              map[string]*mapJob
 	reviewLock         sync.Mutex
 	pending            *treePermit
+	manual             *manualPermit
 	artifactPlan       *artifactPlan
 	artifactRun        artifactProgress
 	dockerLock         sync.Mutex
@@ -71,6 +77,9 @@ type app struct {
 	watch              *changes.Watch
 	index              advice.Index
 	dockerAt           time.Time
+	organizer          *organizer
+	tempRoots          func() []tempfiles.Root
+	tempUsage          func(context.Context, string, ...string) *activity.Snapshot
 }
 
 func randomID() string {
@@ -81,8 +90,10 @@ func randomID() string {
 
 func newApp(ctx context.Context, home, store string) *app {
 	instance := &app{base: ctx, home: home, store: store, token: randomID(), items: map[string]advice.Item{}, move: desktop.Trash, loadUsage: activity.Load, trees: map[string]*mapJob{}}
+	instance.tempRoots = tempfiles.Roots
+	instance.tempUsage = activity.LoadWithRoots
 	readLocal(filepath.Join(store, "last.json"), &instance.last)
-	if instance.last.Schema != 2 && instance.last.Schema != 3 {
+	if instance.last.Schema < 2 || instance.last.Schema > snapshotSchema {
 		instance.last = snapshot{}
 	}
 	for _, item := range instance.last.Items {
@@ -142,6 +153,8 @@ func (instance *app) start() bool {
 	instance.aiRevision++
 	instance.last.Analyzing = false
 	instance.generation++
+	instance.resetOrganizer()
+	instance.manual = nil
 	instance.pending = nil
 	instance.artifactPlan = nil
 	revision := instance.generation
@@ -216,17 +229,24 @@ func (instance *app) start() bool {
 				retainSpecificHint(&raw, prev)
 			}
 			item := annotate(raw, use, time.Now())
+			if advice.ManualAllowedAt(instance.home, item) {
+				item.Active = use.Reason(item.Path)
+				item.ManualAllowed = item.Active == ""
+			} else {
+				item.ManualAllowed = false
+			}
 			item.AI, item.Provider, item.Method = "", "", ""
 			if prev, ok := previous[id]; ok && (cloudMatches(prev, item) || (prev.Provider != "minimax" && prev.Fingerprint == item.Fingerprint && prev.Method != "" && prev.AI != "" && acceptSentence(prev.AI, item))) {
 				item.AI, item.Provider, item.Method = prev.AI, prev.Provider, prev.Method
 			}
 			instance.items[id] = item
 		}
-		instance.last.Schema = 3
+		instance.last.Schema = snapshotSchema
 		instance.last.Complete = use.Complete
 		instance.last.Reused = reused
 		instance.last.Duration = time.Since(created).Milliseconds()
 		instance.last.Finished = time.Now().Unix()
+		instance.resetOrganizer()
 		instance.saveScan()
 		instance.queueSummaries()
 	}()
@@ -274,6 +294,7 @@ func (instance *app) state() state {
 }
 
 type request struct {
+	Name    string   `json:"name"`
 	IDs     []string `json:"ids"`
 	ID      string   `json:"id"`
 	Path    string   `json:"path"`
@@ -309,6 +330,31 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 	var out any = map[string]bool{"ok": true}
 	var err error
 	switch req.URL.Path {
+	case "/api/analyze":
+		out, err = instance.analyzeItem(req.Context(), input.ID)
+	case "/api/manual/check":
+		out, err = instance.previewManual(req.Context(), input.ID)
+	case "/api/manual/move":
+		err = instance.moveManual(req.Context(), input)
+		if err == nil {
+			instance.start()
+		}
+	case "/api/organize":
+		out = instance.organize(input.Confirm == "refresh")
+	case "/api/organize/group":
+		out, err = instance.openGroup(input.ID)
+	case "/api/organize/move":
+		out, err = instance.moveTemp(req.Context(), input, false)
+	case "/api/organize/analyze":
+		out, err = instance.analyzeTemp(req.Context(), input)
+	case "/api/organize/preview":
+		out, err = instance.previewTemp(req.Context(), input)
+	case "/api/organize/manual":
+		out, err = instance.moveTemp(req.Context(), input, true)
+	case "/api/organize/status", "/api/organize/stop":
+		out, err = instance.artifactProgress(input.Confirm, req.URL.Path == "/api/organize/stop")
+	case "/api/organize/reveal":
+		err = instance.revealMember(input)
 	case "/api/scan":
 		if input.Confirm == "full" {
 			instance.watch.Reset()
@@ -409,7 +455,7 @@ func main() {
 	defer server.Close()
 	go server.Serve(listener)
 	url := "http://" + address + "/#" + service.token
-	if service.last.Schema != 3 || time.Now().Unix()-service.last.Finished > 600 {
+	if service.last.Schema != snapshotSchema || time.Now().Unix()-service.last.Finished > 600 {
 		service.start()
 	} else {
 		service.mu.Lock()

@@ -19,6 +19,7 @@ import (
 )
 
 type Item struct {
+	ManualAllowed bool                `json:"manualAllowed,omitempty"`
 	TreeCheck     string              `json:"treeCheck,omitempty"`
 	Ignored       int                 `json:"ignored,omitempty"`
 	ArtifactCount int                 `json:"artifactCount,omitempty"`
