@@ -175,3 +175,76 @@ func TestGroupSignalsDiscardFreeText(t *testing.T) {
 		}
 	}
 }
+
+// A fresh key can enumerate models without submitting project data. Selecting a
+// model is a separate step and is required even for providers with old defaults.
+func TestModelDiscoveryBeforeInference(t *testing.T) {
+	const key = "only-for-loopback-tests"
+	var scans, generations atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+key || r.URL.RawQuery != "" {
+			t.Error("incorrect discovery authentication")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /billing/v1/models":
+			if b, err := io.ReadAll(r.Body); err != nil || len(b) > 0 {
+				t.Error("unexpected discovery payload")
+			}
+			scans.Add(1)
+			io.WriteString(w, `{"data":[{"id":"alpha"},{"id":"beta"}]}`)
+		case "POST /billing/v1/responses":
+			generations.Add(1)
+			var body struct{ Model, Input string }
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != "beta" || !strings.Contains(body.Input, "连接测试") {
+				t.Error("wrong model or prompt")
+			}
+			io.WriteString(w, `{"output_text":"收到。"}`)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer gateway.Close()
+	home := t.TempDir()
+	a := newApp(t.Context(), home, home)
+	cfg := providerConfig{Provider: "custom", Protocol: "responses", BaseURL: gateway.URL + "/billing/v1/responses"}
+	q := request{providerConfig: cfg, Key: key}
+	serveAPI(t, a, "POST", "provider/models", cfg, 400)
+	serveAPI(t, a, "POST", "provider/models", request{providerConfig: cfg, Key: key, Path: "unrelated"}, 400)
+	serveAPI(t, a, "POST", "provider/test", q, 400)
+	serveAPI(t, a, "POST", "summarize", q, 400)
+	serveAPI(t, a, "POST", "provider/preferences", cfg, 400)
+	for _, p := range providerPresets() {
+		c := providerConfig{Provider: p.ID}
+		if p.Model != "" {
+			t.Fatal("model preselected")
+		}
+		if _, err := normalizeProvider(c); err == nil {
+			t.Fatal("activated a preset without choosing a model")
+		}
+	}
+	if scans.Load() != 0 || generations.Load() != 0 {
+		t.Fatal("incomplete configuration sent requests")
+	}
+	raw := serveAPI(t, a, "POST", "provider/models", q, 200)
+	var out modelCatalog
+	if json.Unmarshal(raw, &out) != nil || len(out.Models) != 2 || strings.Contains(string(raw), key) || scans.Load() != 1 || generations.Load() != 0 {
+		t.Fatal("failed discovery")
+	}
+	if files, err := os.ReadDir(home); err != nil || len(files) != 0 {
+		t.Fatal("discovery persisted transient state")
+	}
+	q.Model = "beta"
+	serveAPI(t, a, "POST", "provider/models", q, 400)
+	serveAPI(t, a, "POST", "provider/preferences", q.providerConfig, 200)
+	if a.preferences().Model != "beta" || generations.Load() != 0 {
+		t.Fatal("preferences must not initiate generation")
+	}
+	serveAPI(t, a, "POST", "provider/test", q, 200)
+	if scans.Load() != 1 || generations.Load() != 1 {
+		t.Fatal("unexpected number of API calls")
+	}
+	saved, err := os.ReadFile(filepath.Join(home, preferenceFile))
+	if err != nil || strings.Contains(string(saved), key) || strings.Contains(string(saved), "alpha") {
+		t.Fatal("key or entire catalog persisted")
+	}
+}

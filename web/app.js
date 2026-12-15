@@ -69,8 +69,8 @@ function toast(msg){
  clearTimeout(timer);$('toast').hidden=false;$('toast').textContent=msg;
  timer=setTimeout(()=>$('toast').hidden=true,4200)
 }
-async function api(route,body){
- const res=await fetch(route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Kuri':auth},body:body?JSON.stringify(body):undefined,cache:'no-store'});
+async function api(route,body,signal){
+ const res=await fetch(route,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Kuri':auth},body:body?JSON.stringify(body):undefined,cache:'no-store',signal});
  if(res.status===404)throw Error('会话已失效，请重启栗子');
  const data=await res.json();
  if(!res.ok)throw Error(data.error||'请求失败');

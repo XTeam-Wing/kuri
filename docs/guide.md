@@ -67,17 +67,20 @@ ModelScope 会另外列出能识别的模型子目录。选择一个模型会移
 
 ### 连接服务
 
-1. 点击右上角「AI 服务设置」。选择服务后填入 API Key 与模型 ID。预设地址固定，其他网关选择「自定义 API」。
-2. 按需点「测试连接」。测试会用固定短句调用模型，不提供磁盘信息。只想使用扫描和整理时，可保持基础规则模式。
-3. 点击「当前窗口启用」。此时只保存偏好。点击单项「AI 分析」或「分析本组」才会调用选定的 API。点击「批量总结」需再次确认。测试、单项和批量请求均可能计费。
-4. 下次启动会恢复服务、模型、协议和自定义地址。密钥只留在当前会话内，不写入偏好、清理记录或扫描缓存。需要停用时点击「清空配置，使用规则」。已有批量摘要会保留来源标记。
+1. 点右上角齿轮打开「AI 服务设置」，选择服务。使用「自定义 API」时先选协议、填写网关地址。
+2. 输入该服务的 API Key，按回车或点击「获取模型」。输入和粘贴密钥时不会自动请求。查询列表时，栗子只向选定服务发出鉴权查询，不携带磁盘数据，也不会发起推理。
+3. 从下拉列表选择模型。超过 12 项时可搜索名称或 ID。即使只返回一个模型，也要手动选择。更换 Key、服务、协议或自定义地址后，先前的选项会失效。
+4. 可选「测试连接」，用固定短句确认所选模型能响应。点「当前窗口启用」后，再在清理目标上点「AI 分析」或在归类页点「分析本组」。批量总结需要另外确认。测试和分析可能产生费用。
+5. 重启后恢复服务和网关偏好，密钥与模型列表需要重新提供和获取。之前选择的模型 ID 保存在偏好中，新密钥不会自动沿用这个选择。点击「清空配置，使用规则」可停用服务。已有摘要保留来源标记。
+
+**列表与权限**　账号可见的模型，可能不支持当前推理协议。服务未提供列表、未授权列举或列表不完整时，可以手动填写模型 ID。部分预设会列出未验证的参考选项。若认证失败，需要改正密钥或切换服务区域。列表排除了格式无效的条目，最多读取 10 页、1,500 项。
 
 | 服务 | 配置提示 |
 | --- | --- |
-| [OpenAI Codex](https://developers.openai.com/codex/models/) | 使用 [Responses](https://platform.openai.com/docs/api-reference/responses/create) 和 OpenAI API Key，填写你的 API 账户已开通的模型 ID。不会读取或复用桌面应用登录凭据 |
-| [火山方舟](https://docs.volcengine.com/docs/ark/base-url-and-authentication?lang=zh) | 默认使用北京区域通用对话接口。可填模型 ID 或推理接入点 ID。专用网关可在自定义 API 中填写对应基础地址 |
+| [OpenAI Codex](https://developers.openai.com/codex/models/) | 使用 OpenAI API Key 获取[账号可见模型](https://developers.openai.com/api/reference/resources/models/methods/list/)，选择支持 [Responses](https://platform.openai.com/docs/api-reference/responses/create) 的模型。不会读取或复用桌面应用登录凭据 |
+| [火山方舟](https://docs.volcengine.com/docs/ark/base-url-and-authentication?lang=zh) | 默认使用北京区域通用对话接口。从[基础模型列表](https://docs.volcengine.com/docs/ark/models-api?lang=zh)选择，或点击「填写接入点 ID」输入 ep-… ID。专用网关可在自定义 API 中填写对应基础地址 |
 | MiniMax | 国内站和国际站使用不同服务地址，分别填写对应的 API Key |
-| DeepSeek、阿里云百炼、OpenAI、Anthropic | 选择对应预设，按服务账户可用范围填写模型名 |
+| DeepSeek、阿里云百炼、OpenAI、Anthropic | 选择对应预设，从列表选择支持文本对话的模型 |
 | 自定义 API | 选择 Chat Completions、Responses 或 Anthropic Messages。支持包含版本前缀的地址（如 `https://gateway.example.com/v1`）或完整接口 URL。裸域名默认使用 `/v1`。使用 HTTPS，仅数字回环地址允许 HTTP。地址禁止包含密钥、查询参数或片段，拒绝重定向 |
 
 ### 发送范围和失败处理

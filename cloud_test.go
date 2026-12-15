@@ -39,7 +39,7 @@ func TestPaidSummariesStayAnonymous(t *testing.T) {
 		return reviewResponse(200, string(response)), nil
 	})}
 	for range 2 {
-		if err := instance.startCloud(providerConfig{Provider: "minimax"}, key, client); err != nil {
+		if err := instance.startCloud(providerConfig{Provider: "minimax", Model: "MiniMax-M4"}, key, client); err != nil {
 			t.Fatal(err)
 		}
 		instance.reviewLock.Lock()
@@ -79,7 +79,7 @@ func TestUnsafeBatchTextRejected(t *testing.T) {
 	client := &http.Client{Transport: reviewTransport(func(*http.Request) (*http.Response, error) {
 		return reviewResponse(200, `{"output_text":"[{\"用途\":\"其他\",\"摘要\":\"这项缓存会再生成。\"}]"}`), nil
 	})}
-	rows, err := cloudBatch(t.Context(), providerConfig{Provider: "minimax"}, "fake-key", client, []signal{req})
+	rows, err := cloudBatch(t.Context(), providerConfig{Provider: "minimax", Model: "MiniMax-M4"}, "fake-key", client, []signal{req})
 	if err != nil || len(rows) != 1 || rows[0] != "" {
 		t.Fatal("mismatched category accepted")
 	}
@@ -115,7 +115,7 @@ func TestBatchFailureFallsBack(t *testing.T) {
 	client := &http.Client{Timeout: time.Second, Transport: reviewTransport(func(*http.Request) (*http.Response, error) {
 		return reviewResponse(429, "untrusted private message"), nil
 	})}
-	if err := instance.startCloud(providerConfig{Provider: "minimax"}, "fake-key", client); err != nil {
+	if err := instance.startCloud(providerConfig{Provider: "minimax", Model: "MiniMax-M4"}, "fake-key", client); err != nil {
 		t.Fatal(err)
 	}
 	instance.reviewLock.Lock()
@@ -166,7 +166,7 @@ func TestBatchTimeoutDoesNotBlockOthers(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"output_text": string(text)})
 		return reviewResponse(200, string(b)), nil
 	})}
-	if err := a.startCloud(providerConfig{Provider: "minimax"}, "fixture-key", client); err != nil {
+	if err := a.startCloud(providerConfig{Provider: "minimax", Model: "MiniMax-M4"}, "fixture-key", client); err != nil {
 		t.Fatal(err)
 	}
 	a.reviewLock.Lock()

@@ -26,7 +26,7 @@ func TestProviderPresetContracts(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, p := range providerPresets() {
-		if seen[p.ID] || p.Name == "" || p.Region == "" {
+		if seen[p.ID] || p.Name == "" || p.Region == "" || p.Model != "" {
 			t.Fatalf("invalid preset %q", p.ID)
 		}
 		seen[p.ID] = true
@@ -38,13 +38,13 @@ func TestProviderPresetContracts(t *testing.T) {
 				t.Fatal("missing preset")
 			}
 			c := providerConfig{Provider: id}
-			switch id {
-			case "custom":
+			if id == "custom" {
 				c.BaseURL = want.base + "/chat/completions/"
-				c.Model = want.model
-			case "ark", "codex", "dashscope":
-				c.Model = want.model
 			}
+			if _, err := normalizeProvider(c); err == nil {
+				t.Fatal("missing model ID silently selected a model")
+			}
+			c.Model = want.model
 			calls := 0
 			client := &http.Client{Transport: reviewTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
@@ -120,7 +120,7 @@ func TestProviderEndpointsAndIsolation(t *testing.T) {
 	if (providerConfig{}).cacheID() != "" {
 		t.Fatal("no default API provider allowed")
 	}
-	if (providerConfig{Provider: "minimax"}).cacheID() == (providerConfig{Provider: "minimax-intl"}).cacheID() {
+	if (providerConfig{Provider: "minimax", Model: "example"}).cacheID() == (providerConfig{Provider: "minimax-intl", Model: "example"}).cacheID() {
 		t.Fatal("mixed regions")
 	}
 }
@@ -132,7 +132,7 @@ func TestProviderRejectsInvalidConfigBeforeNetwork(t *testing.T) {
 	})}
 	bad := []providerConfig{
 		{Provider: "not-real"}, {Provider: "ark"}, {Provider: "codex"},
-		{Provider: "openai", Protocol: "chat"}, {Provider: "openai", BaseURL: "https://other.invalid/v1"},
+		{Provider: "openai", Model: "example", Protocol: "chat"}, {Provider: "openai", Model: "example", BaseURL: "https://other.invalid/v1"},
 		{Provider: "custom", BaseURL: "https://gateway.invalid"}, {Provider: "custom", BaseURL: "https://gateway.invalid", Model: "a", Protocol: "other"},
 		{Provider: "openai", Model: "x\nfoo"}, {Provider: "openai", Model: strings.Repeat("x", 257)},
 	}
@@ -144,7 +144,7 @@ func TestProviderRejectsInvalidConfigBeforeNetwork(t *testing.T) {
 			t.Errorf("accepted %#v", c)
 		}
 	}
-	if _, err := (providerConfig{Provider: "minimax"}).complete(t.Context(), "key", client, "fixture", 100); err == nil {
+	if _, err := (providerConfig{Provider: "minimax", Model: "example"}).complete(t.Context(), "key", client, "fixture", 100); err == nil {
 		t.Fatal("invalid key")
 	}
 	for _, c := range []providerConfig{
@@ -173,7 +173,7 @@ func TestProviderNoRedirectOrErrorEcho(t *testing.T) {
 			out.Header = http.Header{"Location": []string{"https://other.invalid"}}
 			return out, nil
 		})}
-		got, err := (providerConfig{Provider: "anthropic"}).complete(t.Context(), marker, client, "fixture", 256)
+		got, err := (providerConfig{Provider: "anthropic", Model: "example"}).complete(t.Context(), marker, client, "fixture", 256)
 		if got != "" || err == nil || strings.Contains(err.Error(), marker) || calls != 1 {
 			t.Errorf("unexpected response for HTTP %d", code)
 		}
@@ -184,7 +184,7 @@ func TestProviderNoRedirectOrErrorEcho(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	cancel()
 	client := &http.Client{Transport: reviewTransport(func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() })}
-	if _, err := (providerConfig{Provider: "minimax"}).complete(ctx, marker, client, "fixture", 256); !errors.Is(err, context.Canceled) {
+	if _, err := (providerConfig{Provider: "minimax", Model: "example"}).complete(ctx, marker, client, "fixture", 256); !errors.Is(err, context.Canceled) {
 		t.Fatal("lost cancellation")
 	}
 }

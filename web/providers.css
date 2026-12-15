@@ -50,3 +50,31 @@
  #providerForm:not(.pv-confirm){grid-template-columns:155px minmax(0,1fr);gap:12px}
  #providerForm [data-provider]{font-size:12px;padding-inline:5px;gap:6px}
 }
+#providerForm [hidden]{display:none!important}
+#providerForm .pv-step{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#providerForm .pv-step label{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:550}
+.pv-step label b{display:inline-grid;place-content:center;width:20px;height:20px;border-radius:50%;color:#ffbd85;background:#513b2f;font:600 12px -apple-system,sans-serif}
+.pv-step>span,#pvSource{font-size:11.5px;color:#b0b1c3}
+.pv-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;align-items:center;margin-top:-5px}
+#providerForm #providerKey{margin:0;min-width:0;height:36px}
+#providerForm #providerLoad{height:36px;font-size:12px;min-width:80px;background:#4a3629;color:#ffc490;box-shadow:inset 0 0 0 1px #8b583a99}
+#providerForm #providerLoad:enabled:hover{background:#64432d}
+#providerForm #providerMode{color:#ffc18c;font-size:12px}
+#providerForm #providerMode:hover{text-decoration:underline}
+#pvPicker{padding-top:14px;border-top:1px solid #ffffff12;min-width:0}
+#pvPicker.pv-locked label{color:#a7a8b9}
+#pvPicker.pv-locked label b{background:#353743;color:#babdcd}
+#pvAwait{margin-top:9px;padding:10px 11px;border:1px dashed #484b58;border-radius:9px;font-size:12.5px;color:#a7a9ba}
+#pvSource{margin-top:6px;line-height:1.45;overflow-wrap:anywhere}
+#providerForm #providerModel{height:36px;margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pvCustom{display:grid;grid-template-columns:145px minmax(0,1fr);gap:10px}
+#providerForm #providerSearch{font:12.5px -apple-system,sans-serif}
+#providerForm #pvCustom label{min-width:0}
+#providerForm #pvHint{overflow-wrap:anywhere}
+@media(max-height:740px){
+ #providerForm .pv-main{gap:8px}
+ #pvPicker{padding-top:9px}
+ .pv-input{margin-top:-2px}
+ #providerForm .pv-check{min-height:30px}
+ #providerForm #pvSource{margin-top:4px}
+}

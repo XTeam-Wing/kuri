@@ -348,6 +348,14 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 	switch req.URL.Path {
 	case "/api/provider/preferences":
 		err = instance.savePreferences(input)
+	case "/api/provider/models":
+		// Discovery uses only the explicitly chosen endpoint and the key.
+		// It never reads the inventory or reuses a saved model.
+		if input.Model != "" || input.ID != "" || len(input.IDs) != 0 || input.Path != "" || input.Name != "" || input.Confirm != "" {
+			err = fmt.Errorf("获取模型时只需服务配置和 API Key")
+			break
+		}
+		out, err = input.listModels(req.Context(), input.Key, cloudClient())
 	case "/api/provider/test":
 		err = instance.testProvider(req.Context(), input)
 	case "/api/analyze":

@@ -38,14 +38,14 @@ type providerPreset struct {
 
 func providerPresets() []providerPreset {
 	return []providerPreset{
-		{"minimax", "MiniMax 国内站", "https://api.minimax.cn/v1", "responses", "MiniMax-M4", "国内"},
+		{"minimax", "MiniMax 国内站", "https://api.minimax.cn/v1", "responses", "", "国内"},
 		{"ark", "火山方舟", "https://ark.cn-beijing.volces.com/api/v3", "chat", "", "国内"},
-		{"deepseek", "DeepSeek", "https://api.deepseek.com", "chat", "deepseek-flash", "国内"},
+		{"deepseek", "DeepSeek", "https://api.deepseek.com", "chat", "", "国内"},
 		{"dashscope", "阿里云百炼", "https://dashscope.aliyuncs.com/compatible-mode/v1", "chat", "", "国内"},
-		{"openai", "OpenAI", "https://api.openai.com/v1", "responses", "gpt-5.4-mini", "海外"},
+		{"openai", "OpenAI", "https://api.openai.com/v1", "responses", "", "海外"},
 		{"codex", "OpenAI Codex", "https://api.openai.com/v1", "responses", "", "海外"},
-		{"anthropic", "Anthropic Claude", "https://api.anthropic.com/v1", "anthropic", "claude-haiku-4-5", "海外"},
-		{"minimax-intl", "MiniMax 国际站", "https://api.minimax.io/v1", "responses", "MiniMax-M4", "海外"},
+		{"anthropic", "Anthropic Claude", "https://api.anthropic.com/v1", "anthropic", "", "海外"},
+		{"minimax-intl", "MiniMax 国际站", "https://api.minimax.io/v1", "responses", "", "海外"},
 		{"custom", "自定义 API", "", "chat", "", "自定义"},
 	}
 }
@@ -56,7 +56,24 @@ var protocolPaths = map[string]string{
 	"anthropic": "/messages",
 }
 
+func validModelID(id string) bool {
+	return id != "" && len(id) <= 256 && utf8.ValidString(id) &&
+		!strings.ContainsFunc(id, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) })
+}
+
 func normalizeProvider(c providerConfig) (providerConfig, error) {
+	c, err := normalizeRoute(c)
+	if err != nil {
+		return providerConfig{}, err
+	}
+	if !validModelID(c.Model) {
+		return providerConfig{}, errors.New("请填写有效的模型 ID 或接入点 ID")
+	}
+	return c, nil
+}
+
+// The models endpoint needs a destination, but no model has been selected yet.
+func normalizeRoute(c providerConfig) (providerConfig, error) {
 	c.Provider = strings.TrimSpace(c.Provider)
 	c.Model = strings.TrimSpace(c.Model)
 	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
@@ -70,13 +87,6 @@ func normalizeProvider(c providerConfig) (providerConfig, error) {
 		}
 		if c.Protocol == "" {
 			c.Protocol = p.Protocol
-		}
-		if c.Model == "" {
-			c.Model = p.Model
-		}
-		if c.Model == "" || len(c.Model) > 256 || !utf8.ValidString(c.Model) ||
-			strings.ContainsFunc(c.Model, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsPrint(r) }) {
-			return providerConfig{}, errors.New("请填写有效的模型 ID 或接入点 ID")
 		}
 		if c.Provider == "custom" {
 			base, err := customBase(c.BaseURL, c.Protocol)
@@ -157,6 +167,28 @@ func cloudClient() *http.Client {
 	return &http.Client{Timeout: 70 * time.Second, CheckRedirect: noCloudRedirect}
 }
 
+func (c providerConfig) authenticate(req *http.Request, key string) {
+	if c.Protocol == "anthropic" {
+		req.Header.Set("x-api-key", key)
+		req.Header.Set("anthropic-version", "2023-06-01")
+	} else {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+}
+
+// Keep the transport but never share cookies or send either key header
+// to a redirect target, even with a caller-supplied HTTP client.
+func boundedCloudClient(client *http.Client) *http.Client {
+	bounded := cloudClient()
+	if client != nil {
+		bounded.Transport = client.Transport
+		if client.Timeout > 0 && client.Timeout < bounded.Timeout {
+			bounded.Timeout = client.Timeout
+		}
+	}
+	return bounded
+}
+
 func (c providerConfig) payload(prompt string, limit int) []byte {
 	body := map[string]any{"model": c.Model, "stream": false}
 	if c.Protocol == "responses" {
@@ -188,21 +220,8 @@ func (c providerConfig) complete(ctx context.Context, key string, client *http.C
 		return "", errors.New("无法准备 API 请求")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.Protocol == "anthropic" {
-		req.Header.Set("x-api-key", key)
-		req.Header.Set("anthropic-version", "2023-06-01")
-	} else {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	// Keep the transport but never share cookies or send either key header
-	// to a redirect target, even with a caller-supplied HTTP client.
-	bounded := cloudClient()
-	if client != nil {
-		bounded.Transport = client.Transport
-		if client.Timeout > 0 && client.Timeout < bounded.Timeout {
-			bounded.Timeout = client.Timeout
-		}
-	}
+	c.authenticate(req, key)
+	bounded := boundedCloudClient(client)
 	resp, err := bounded.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
