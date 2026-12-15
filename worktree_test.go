@@ -46,7 +46,6 @@ func worktreeFixture(t *testing.T) (*app, advice.Item) {
 		t.Fatal(err)
 	}
 	instance := newApp(t.Context(), home, store)
-	instance.loadUsage = idleUsage
 	instance.last.Schema = 2
 	instance.move = func(string) (string, error) { t.Fatal("must not use the generic trash handler"); return "", nil }
 	var item advice.Item
@@ -57,7 +56,7 @@ func worktreeFixture(t *testing.T) (*app, advice.Item) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	item = annotate(item, idleUsage(t.Context(), home), time.Now())
+	item = annotate(item, time.Now())
 	instance.items[item.ID] = item
 	return instance, item
 }
@@ -81,7 +80,6 @@ func TestTreeConfirmationAndRestore(t *testing.T) {
 		t.Fatal("replayed confirmation")
 	}
 	persisted := newApp(t.Context(), instance.home, instance.store)
-	persisted.loadUsage = idleUsage
 	if len(persisted.history) != 1 || !persisted.history[0].Worktree {
 		t.Fatal("missing recovery record")
 	}

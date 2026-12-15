@@ -21,6 +21,7 @@ type autoReview struct {
 	Rows     []autoCandidate `json:"rows"`
 	Warning  string          `json:"warning,omitempty"`
 	Total    int             `json:"total"`
+	Priority int             `json:"priority"`
 	queue    []autoEvidence
 	bySignal map[autoEvidence][]int
 	offset   int
@@ -142,12 +143,15 @@ func explainCandidate(row *autoCandidate, item advice.Item, g *organization) sig
 		if row.batch != "" {
 			row.Reason += " 同目录有" + row.batch + "。"
 		}
-		row.Selected = row.Tag == "工具缓存"
+		row.Selected = row.Tag == "工具缓存" || row.Tag == "下载包" || row.Tag == "下载分片"
+		if item.Changed > 0 || item.Untracked > 0 {
+			row.Reason += " 仅选文件，保留工作树中的其他改动。"
+		}
 		return signal{autoArtifactLabel(row.Tag), band(row.Size), band(row.Private)}
 	default:
 		row.Selected = row.Kind == "cache" && autoCache(item) && item.Group != "deps" && !strings.Contains(item.Name, "日志")
 		if row.Reason == "" {
-			row.Reason = "已确认独占空间，扫描时未发现进程占用。"
+			row.Reason = "已核对目录身份和独占空间。"
 		}
 		return anonymize(item)
 	}
@@ -196,7 +200,7 @@ func readOnlyRow(i advice.Item) autoCandidate {
 
 // A cluster of downloads in one folder may explain a build or test run.
 // Count only eligible siblings, never enumerate more of the user's files.
-// This observation cannot authorize or preselect a deletion.
+// A cluster alone cannot authorize or preselect a deletion.
 func labelArtifactBatches(rows []autoCandidate, now time.Time) {
 	type folder struct{ tree, parent, kind string }
 	groups := make(map[folder][]int)
@@ -298,13 +302,23 @@ func (a *app) prepareReview(ctx context.Context) (*autoReview, error) {
 				}
 				temp := g.temp[m.ID]
 				item := advice.Item{Files: temp.Files}
-				if m.Active {
-					item.Active = "临时项使用中"
-				}
+
 				v.add(row, item, tempSignal(m.Purpose, m.Size, m.Private, temp.Unknown), now)
 			}
 		}
 	}
+	// Evaluate selectable recommendations first. Once this prefix is
+	// complete, the UI can accept edits while explanations finish.
+	var first, rest []autoEvidence
+	for _, e := range v.queue {
+		if slices.ContainsFunc(v.bySignal[e], func(n int) bool { return v.Rows[n].Selected }) {
+			first = append(first, e)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	v.Priority = len(first)
+	v.queue = append(first, rest...)
 	v.Total = len(v.queue)
 	a.autoReview = v
 	view := *v
@@ -347,7 +361,11 @@ func (a *app) assessNext(ctx context.Context, q request, client *http.Client) (a
 	begin := v.offset
 	end := begin
 	var inputs []autoEvidence
-	for end < v.Total && len(inputs) < 6 {
+	limit := v.Total
+	if begin < v.Priority {
+		limit = v.Priority
+	}
+	for end < limit && len(inputs) < 6 {
 		sig := v.queue[end]
 		if _, ok := a.autoMemo[sig]; !ok {
 			inputs = append(inputs, sig)

@@ -12,18 +12,21 @@ import (
 	"kuri/internal/scan"
 )
 
+const mapLimit = 16
+
 type mapSnapshot struct {
 	Root      scan.Entry `json:"root"`
 	Done      bool       `json:"done"`
+	Finished  int64      `json:"finished,omitempty"` // Unix seconds
 	Total     int        `json:"total"`
 	Completed int        `json:"completed"`
 	Error     string     `json:"error"`
 }
 
 type mapJob struct {
-	state    mapSnapshot
-	cancel   context.CancelFunc
-	finished time.Time
+	state   mapSnapshot
+	cancel  context.CancelFunc
+	touched time.Time
 }
 
 var errMapPath = errors.New("仅支持用户主目录内的本地文件和目录，请避开链接、挂载点和云端占位项")
@@ -49,6 +52,7 @@ func (instance *app) localEntry(path string) (scan.Entry, error) {
 		parent.Dev != target.Dev || target.Mode&syscall.S_IFMT == syscall.S_IFLNK {
 		return scan.Entry{}, errMapPath
 	}
+	e.Device, e.Inode = target.Dev, target.Ino
 	return e, nil
 }
 
@@ -100,8 +104,9 @@ func (instance *app) clearMaps() {
 	}
 }
 
-// One map can be visible at a time. Browsing elsewhere cancels stale work,
-// while completed maps remain available for back/forward navigation.
+// Keep the most recently visited ancestor running while drilling down.
+// Limit work to two traversals, even when navigating rapidly. Finished
+// directories are retained in LRU order until an explicit refresh or cleanup.
 func (instance *app) mapState(path string, refresh bool) (any, error) {
 	if path == "" {
 		path = instance.home
@@ -111,27 +116,42 @@ func (instance *app) mapState(path string, refresh bool) (any, error) {
 		return nil, errMapPath
 	}
 	instance.inspection.Lock()
-	var oldest string
+	now := time.Now()
+	var oldest, ancestor string
+	evict := func(key string) {
+		instance.trees[key].cancel()
+		delete(instance.trees, key)
+	}
 	for key, job := range instance.trees {
-		if (!job.state.Done && key != path) ||
-			(job.state.Done && (time.Since(job.finished) >= 10*time.Minute || (refresh && key == path))) {
-			job.cancel()
-			delete(instance.trees, key)
-		} else if oldest == "" || job.finished.Before(instance.trees[oldest].finished) {
-			oldest = key
+		switch {
+		case key == path:
+			if refresh || job.state.Root.Device != root.Device || job.state.Root.Inode != root.Inode {
+				evict(key)
+			}
+		case job.state.Done:
+			if oldest == "" || job.touched.Before(instance.trees[oldest].touched) {
+				oldest = key
+			}
+		case strings.HasPrefix(path, key+"/") && (ancestor == "" || job.touched.After(instance.trees[ancestor].touched)):
+			if ancestor != "" {
+				evict(ancestor)
+			}
+			ancestor = key
+		default:
+			evict(key)
 		}
 	}
 	if job := instance.trees[path]; job != nil {
+		job.touched = now
 		state := job.state
 		instance.inspection.Unlock()
 		return state, nil
 	}
-	if len(instance.trees) >= 16 {
-		instance.trees[oldest].cancel()
-		delete(instance.trees, oldest)
+	if len(instance.trees) >= mapLimit {
+		evict(oldest)
 	}
 	ctx, cancel := context.WithCancel(instance.base)
-	job := &mapJob{state: mapSnapshot{Root: root}, cancel: cancel}
+	job := &mapJob{state: mapSnapshot{Root: root}, cancel: cancel, touched: now}
 	instance.trees[path] = job
 	instance.inspection.Unlock()
 
@@ -141,10 +161,10 @@ func (instance *app) mapState(path string, refresh bool) (any, error) {
 		publish := func(state mapSnapshot) {
 			instance.inspection.Lock()
 			if instance.trees[path] == job {
-				job.state = state
 				if state.Done {
-					job.finished = time.Now()
+					state.Finished = time.Now().Unix()
 				}
+				job.state = state
 			}
 			instance.inspection.Unlock()
 			select {

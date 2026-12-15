@@ -27,7 +27,7 @@ func TestDockerComposeEvidence(t *testing.T) {
 	}
 	items := map[int64]advice.Item{}
 	usage.publish(t.TempDir(), time.Now(), func(raw advice.Item) {
-		item := annotate(raw, nil, time.Now())
+		item := annotate(raw, time.Now())
 		if item.Action != "reveal" || item.Group != "docker" || item.ManualAllowed || item.Private != 0 || item.Modified != 0 {
 			t.Fatalf("unsafe metadata %+v", item)
 		}
@@ -138,7 +138,14 @@ func TestDockerRefreshKeepsPriorOnFailure(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprint(w, `{"LayersSize":0,"Volumes":[{"Name":"demo_buildkit-state","UsageData":{"Size":500,"RefCount":0}}]}`)
+		switch r.URL.Path {
+		case "/v1.44/system/df":
+			fmt.Fprint(w, `{"LayersSize":0,"Volumes":[{"Name":"demo_buildkit-state","UsageData":{"Size":500,"RefCount":0}}]}`)
+		case "/v1.44/volumes":
+			fmt.Fprint(w, `{"Volumes":[{"Name":"demo_buildkit-state","CreatedAt":"2025-05-01T15:04:05Z"}]}`)
+		default:
+			t.Error("unexpected endpoint")
+		}
 	})
 	a := newApp(t.Context(), home, home)
 	i := dockerItem(filepath.Join(home, ".kiri"), "volume:demo_buildkit-state", "未挂载卷 · demo_buildkit-state", "review", "", 200)
@@ -147,7 +154,7 @@ func TestDockerRefreshKeepsPriorOnFailure(t *testing.T) {
 	if err := a.dockerRefresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.items[i.ID]; got.Size != 500 || got.Owner != "demo（推测）" || got.AI != i.AI || got.AICache != i.AICache {
+	if got := a.items[i.ID]; got.Size != 500 || got.VolumeCreated == 0 || got.Owner != "demo（推测）" || got.AI != i.AI || got.AICache != i.AICache {
 		t.Fatalf("did not upgrade prior item %v", got)
 	}
 	failed.Store(true)

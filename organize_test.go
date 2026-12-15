@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 	"kuri/internal/tempfiles"
 )
@@ -30,7 +28,6 @@ func testOrganize(t *testing.T) (*app, string) {
 	a.tempRoots = func() []tempfiles.Root {
 		return []tempfiles.Root{{Path: base, Label: "测试目录"}, {Path: filepath.Join(home, "sandbox"), Label: "另一目录"}}
 	}
-	a.tempUsage = func(ctx context.Context, h string, r ...string) *activity.Snapshot { return idleUsage(ctx, h) }
 	a.move = func(p string) (string, error) {
 		if filepath.Dir(p) != base {
 			t.Fatal("unexpected path")
@@ -171,14 +168,74 @@ func TestTempChangesAndSelection(t *testing.T) {
 	}
 }
 
-func TestTempActivityAndRestart(t *testing.T) {
+func TestTempOpenFileDoesNotBlockConfirmedMove(t *testing.T) {
+	a, base := testOrganize(t)
+	path := filepath.Join(base, "test2.log")
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	item, q := tempSelection(t, a, "test2.log")
+	if !item.Eligible || item.Active {
+		t.Fatalf("open descriptor changed eligibility: %+v", item)
+	}
+	if r, err := a.moveTemp(t.Context(), q, false); err != nil || r.Moved != 1 || len(r.Failed) != 0 {
+		t.Fatalf("open file: %+v %v", r, err)
+	}
+	loadedGroups(t, a)
+	if err := a.restore(a.history[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	original, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := os.Stat(path)
+	if err != nil || !os.SameFile(original, restored) {
+		t.Fatal("did not restore original file")
+	}
+}
+
+func TestOrganizeCacheOutlivesMoveTicket(t *testing.T) {
 	a, _ := testOrganize(t)
-	_, q := tempSelection(t, a, "test2.log")
+	item, q := tempSelection(t, a, "test2.log")
 	a.mu.Lock()
-	a.tempUsage = func(context.Context, string, ...string) *activity.Snapshot { return &activity.Snapshot{} }
+	old := time.Now().Add(-time.Hour)
+	a.organizer.state.Finished = old.Unix()
+	a.organizer.groups[q.ID].expires = old
 	a.mu.Unlock()
-	if r, err := a.moveTemp(t.Context(), q, false); err != nil || r.Moved != 0 || len(r.Failed) == 0 {
-		t.Fatalf("incomplete activity check: %+v %v", r, err)
+	if view := a.organize(false); view.Scanning || view.Finished != old.Unix() {
+		t.Fatal("reading a tab restarted the inventory")
+	}
+	if _, err := a.selectTemp(q, false); err == nil {
+		t.Fatal("expired ticket accepted")
+	}
+	again, next := tempSelection(t, a, "test2.log")
+	if next.ID != q.ID || again.ID != item.ID || next.Confirm == "" || next.Confirm == q.Confirm {
+		t.Fatal("reopening a cached group should renew only its ticket")
+	}
+	a.organize(true)
+	loadedGroups(t, a)
+	if _, err := a.openGroup(q.ID); err == nil {
+		t.Fatal("refreshed inventory accepted an old group")
+	}
+}
+
+func TestOrganizeRetainsWorktreeSessionProtection(t *testing.T) {
+	const note = "工作树有关联的置顶会话。"
+	root := "/Users/example/project"
+	tree := advice.WorkspaceEntry{Path: root + "-feature", Primary: root, Type: "关联工作树", Registered: true, ID: "worktree"}
+	item := advice.Item{ID: tree.ID, Group: "worktree", Path: tree.Path, TreeCheck: "ready", Risk: "review", Profile: "manual", Active: note}
+	groups := map[string]*organization{}
+	codeGroups(groups, []advice.WorkspaceEntry{tree}, []advice.Item{item})
+	if len(groups) != 1 {
+		t.Fatal("missing worktree group")
+	}
+	for _, group := range groups {
+		if group.Active != 1 || group.Eligible > 0 || group.Protected != 1 || !strings.Contains(group.members[0].Reason, note) {
+			t.Fatal("worktree session protection lost")
+		}
 	}
 }
 
@@ -190,7 +247,7 @@ func TestProjectGroupingAndAIPrivacy(t *testing.T) {
 	other := advice.WorkspaceEntry{Path: root + "-fake", Type: "普通目录"}
 	i := advice.Item{Path: sibling.Path, ID: "item", Group: "worktree", TreeCheck: "ready", Risk: "review", Action: "reveal", Profile: "manual"}
 	groups := map[string]*organization{}
-	codeGroups(groups, []advice.WorkspaceEntry{project, sibling, other}, []advice.Item{i}, idleUsage(t.Context(), "/Users/example"))
+	codeGroups(groups, []advice.WorkspaceEntry{project, sibling, other}, []advice.Item{i})
 	if len(groups) != 2 {
 		t.Fatalf("invalid grouping %d", len(groups))
 	}

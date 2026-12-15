@@ -133,7 +133,7 @@ func (e *Entry) decide(now time.Time, newest int64, children int, content string
 	}
 	switch e.Kind {
 	case system:
-		e.Reason = "系统或进程使用的保留项。"
+		e.Reason = "名称符合系统或程序保留项规则。"
 		return
 	case protected:
 		e.Reason = "含受保护内容或无法完整核验，建议保留。"

@@ -202,41 +202,33 @@ func (a *app) previewAuto(ctx context.Context) (*autoPlan, error) {
 	}
 	a.mu.Unlock()
 
-	if len(items) > 0 && a.loadUsage != nil {
-		usage := a.loadUsage(ctx, a.home)
-		for _, item := range items {
-			if ctx.Err() != nil {
-				break
-			}
-			why := usage.Reason(item.Path)
-			if why == "" {
-				why = item.Context.Protection(time.Now())
-			}
-			if why != "" {
-				p.blocked[item.ID] = why
+	for _, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
+		why := item.Context.Protection(time.Now())
+		if why != "" {
+			p.blocked[item.ID] = why
+			p.Omitted++
+			continue
+		}
+		if autoCache(item) {
+			info, err := os.Lstat(item.Path)
+			if err != nil || !item.SameDirectory(info) || advice.Check(ctx, a.home, item) != nil {
 				p.Omitted++
 				continue
 			}
-			if autoCache(item) {
-				info, err := os.Lstat(item.Path)
-				if err != nil || !item.SameDirectory(info) || advice.Check(ctx, a.home, item) != nil {
-					p.Omitted++
-					continue
-				}
-				sources = append(sources, autoSource{item: &item})
-				continue
-			}
-			files, err := advice.Artifacts(ctx, a.home, item)
-			if err != nil || len(files) == 0 {
-				p.Omitted += item.ArtifactCount
-				continue
-			}
-			for _, file := range files {
-				sources = append(sources, autoSource{item: &item, file: &file})
-			}
+			sources = append(sources, autoSource{item: &item})
+			continue
 		}
-	} else if len(items) > 0 {
-		p.Warning += "无法核实应用占用，已排除常规项目和工作树产物。"
+		files, err := advice.Artifacts(ctx, a.home, item)
+		if err != nil || len(files) == 0 {
+			p.Omitted += item.ArtifactCount
+			continue
+		}
+		for _, file := range files {
+			sources = append(sources, autoSource{item: &item, file: &file})
+		}
 	}
 	p.build(sources)
 	bindErr := p.bindDeletes(ctx, a.home)
@@ -287,7 +279,7 @@ func (a *app) selectAuto(q request) ([]autoSource, error) {
 		}
 		s := p.sources[c.ID]
 		if e := s.temp; e != nil {
-			if a.organizer == nil || a.organizer.state.Scanning || a.tempRoots == nil || a.tempUsage == nil {
+			if a.organizer == nil || a.organizer.state.Scanning || a.tempRoots == nil {
 				return nil, staleAuto
 			}
 			g := a.organizer.groups[s.group]
@@ -296,7 +288,7 @@ func (a *app) selectAuto(q request) ([]autoSource, error) {
 			}
 		} else {
 			current, ok := a.items[s.item.ID]
-			if !ok || manualIdentity(current) != manualIdentity(*s.item) || a.loadUsage == nil ||
+			if !ok || manualIdentity(current) != manualIdentity(*s.item) ||
 				s.file == nil && !autoCache(current) || s.file != nil && !canReviewArtifacts(current) {
 				return nil, staleAuto
 			}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -89,11 +90,15 @@ func TestMapPrivacyAndCache(t *testing.T) {
 		t.Fatal("cache refresh failed")
 	}
 	a.inspection.Lock()
-	a.trees[a.home].finished = time.Now().Add(-11 * time.Minute)
+	a.trees[a.home].state.Finished = time.Now().Add(-24 * time.Hour).Unix()
 	a.inspection.Unlock()
 	mapFiles(t, a.home, map[string]int{"newer": 4096})
+	if awaitMap(t, a, "", false).Root.Files != 4 {
+		t.Fatal("a tab switch must not rescan an old snapshot")
+	}
+	a.clearMaps()
 	if awaitMap(t, a, "", false).Root.Files != 5 {
-		t.Fatal("expired map not refreshed")
+		t.Fatal("map not updated after cache invalidation")
 	}
 }
 
@@ -120,6 +125,71 @@ func TestMapLocalPaths(t *testing.T) {
 	}
 	if _, err := a.mapState(a.home+"/folder/file", false); err == nil {
 		t.Error("regular file accepted as a directory")
+	}
+}
+
+func TestMapNavigationAndReplacement(t *testing.T) {
+	a := mapFixture(t)
+	dir := a.home + "/folder"
+	mapFiles(t, a.home, map[string]int{"folder/child/file": 4096})
+	initial := awaitMap(t, a, dir, false)
+	if initial.Finished <= 0 || initial.Finished > time.Now().Unix() {
+		t.Fatal("missing or invalid snapshot timestamp")
+	}
+	awaitMap(t, a, dir+"/child", false)
+	mapFiles(t, a.home, map[string]int{"folder/new": 4096})
+	if back := awaitMap(t, a, dir, false); back.Finished != initial.Finished || back.Root.Files != 1 {
+		t.Fatal("returning to a directory rescanned it or changed its timestamp")
+	}
+	if err := os.Rename(dir, dir+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	mapFiles(t, a.home, map[string]int{"folder/new": 4096, "folder/second": 4096})
+	if current := awaitMap(t, a, dir, false); current.Root.Files != 2 || current.Root.Inode == initial.Root.Inode {
+		t.Fatal("returned an old directory after replacement")
+	}
+}
+
+func TestMapKeepsRecentParentWhileDrillingDown(t *testing.T) {
+	a := mapFixture(t)
+	mapFiles(t, a.home, map[string]int{"folder/child/file": 4096})
+	pending := func(path string, touched time.Time) context.Context {
+		root, err := a.localEntry(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		a.trees[path] = &mapJob{state: mapSnapshot{Root: root}, cancel: cancel, touched: touched}
+		return ctx
+	}
+	home := pending(a.home, time.Now().Add(-time.Minute))
+	parent := pending(a.home+"/folder", time.Now())
+	awaitMap(t, a, a.home+"/folder/child", false)
+	if home.Err() == nil || parent.Err() != nil {
+		t.Fatal("expected one warm parent job alongside the current directory")
+	}
+	awaitMap(t, a, a.home+"/folder", true)
+	if parent.Err() == nil {
+		t.Fatal("manual refresh did not supersede pending work")
+	}
+}
+
+func TestMapEvictsLeastRecentlyVisited(t *testing.T) {
+	a := mapFixture(t)
+	for i := 0; i <= mapLimit; i++ {
+		if err := os.Mkdir(filepath.Join(a.home, fmt.Sprint(i)), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range mapLimit {
+		awaitMap(t, a, filepath.Join(a.home, fmt.Sprint(i)), false)
+	}
+	awaitMap(t, a, a.home+"/0", false)
+	awaitMap(t, a, filepath.Join(a.home, fmt.Sprint(mapLimit)), false)
+	a.inspection.Lock()
+	defer a.inspection.Unlock()
+	if len(a.trees) != mapLimit || a.trees[a.home+"/0"] == nil || a.trees[a.home+"/1"] != nil {
+		t.Fatal("unexpected directory eviction")
 	}
 }
 

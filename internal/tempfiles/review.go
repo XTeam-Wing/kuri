@@ -134,7 +134,7 @@ func (e *Entry) explain(s signals) {
 	case s&persistent != 0:
 		e.Purpose, e.Caution = "可能含持久化数据", "发现配置、数据库或备份相关项，不能整体移除。"
 	case s&reservedItem != 0 || e.Kind == system:
-		e.Purpose, e.Caution = "系统或进程保留项", "系统或程序可能依赖此项，不能移除。"
+		e.Purpose, e.Caution = "系统或程序保留项", "名称符合系统或程序保留项规则，不能移除。"
 	case s&incomplete != 0:
 		e.Purpose, e.Caution = "未完整核验的临时项", "有不可读取、受限或无法核验的内容，不能移除。"
 	case s&hidden != 0:

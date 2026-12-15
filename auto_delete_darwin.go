@@ -222,13 +222,17 @@ type deleteMeta struct {
 }
 
 func deleteMetadata(info os.FileInfo, device int32) (deleteMeta, error) {
-	if info == nil || (!info.IsDir() && !info.Mode().IsRegular()) {
+	return entryMetadata(info, device, false)
+}
+
+func entryMetadata(info os.FileInfo, device int32, force bool) (deleteMeta, error) {
+	if info == nil || (!info.IsDir() && !info.Mode().IsRegular() && !(force && info.Mode()&os.ModeSymlink != 0)) {
 		return deleteMeta{}, errDeleteChanged
 	}
 	st := info.Sys().(*syscall.Stat_t)
-	// Reject dataless, firmlink, hidden, immutable and append-only flags.
-	if st.Dev != device || st.Ino == 0 || st.Uid != uint32(os.Getuid()) || st.Flags&(0x40000000|0x00800000|0x8000|0x60006) != 0 ||
-		(!info.IsDir() && st.Nlink != 1) {
+	// Neither mode accepts dataless, firmlink, immutable or append-only entries.
+	if st.Dev != device || st.Ino == 0 || st.Uid != uint32(os.Getuid()) || st.Flags&(0x40000000|0x00800000|0x60006) != 0 || st.Nlink == 0 ||
+		(!force && (st.Flags&0x8000 != 0 || !info.IsDir() && st.Nlink != 1)) {
 		return deleteMeta{}, errDeleteChanged
 	}
 	return deleteMeta{st.Ino, st.Mtimespec.Nano(), st.Ctimespec.Nano(), st.Size, st.Blocks, st.Flags, st.Mode, st.Nlink}, nil
@@ -243,6 +247,9 @@ type deleteNode struct {
 func (n *deleteNode) isDir() bool { return n.meta.mode&syscall.S_IFMT == syscall.S_IFDIR }
 
 type deleteWalk struct {
+	checkout  bool // only the top-level .git pointer of a registered worktree
+	force     bool
+	aliases   map[uint64]deleteMeta
 	ctx       context.Context
 	device    int32
 	hash      hash.Hash
@@ -268,14 +275,19 @@ func (w *deleteWalk) read(dir *os.Root, name string, depth int) (deleteNode, err
 	compilerKey := w.sharded && depth == 2 && compilerOutput(filepath.Base(dir.Name()), name)
 	dbShard := w.sharded && depth == 1 && name == "db"
 	trivy := w.trivy && (name == "trivy.db" && depth <= 1 || name == "db" && depth == 0)
-	if w.remaining < 0 || depth > 64 || (!trivy && !compilerKey && !dbShard && !deleteName(name)) {
+	if w.remaining < 0 || depth > 64 || (!w.force && !trivy && !compilerKey && !dbShard && !deleteName(name)) {
 		return node, errDeleteChanged
 	}
 	info, err := dir.Lstat(name)
 	if err != nil {
 		return node, errDeleteChanged
 	}
-	meta, err := deleteMetadata(info, w.device)
+	if w.force && strings.EqualFold(name, ".git") && info.Mode()&os.ModeSymlink == 0 {
+		if !w.checkout || depth != 1 || !info.Mode().IsRegular() || w.record {
+			return node, errDeleteChanged
+		}
+	}
+	meta, err := entryMetadata(info, w.device, w.force)
 	if err != nil {
 		return node, err
 	}
@@ -302,7 +314,7 @@ func (w *deleteWalk) read(dir *os.Root, name string, depth int) (deleteNode, err
 		return node, errDeleteChanged
 	}
 	defer child.Close()
-	if !node.matches(child, ".", w.device, false) {
+	if !w.matches(&node, child, ".", false) {
 		return node, errDeleteChanged
 	}
 	fd, err := child.Open(".")
@@ -345,18 +357,18 @@ func (w *deleteWalk) read(dir *os.Root, name string, depth int) (deleteNode, err
 			node.children = append(node.children, branch)
 		}
 	}
-	if !node.matches(dir, name, w.device, false) {
+	if !w.matches(&node, dir, name, false) {
 		return node, errDeleteChanged
 	}
 	return node, nil
 }
 
-func (n *deleteNode) matches(dir *os.Root, name string, device int32, emptied bool) bool {
+func (w *deleteWalk) matches(n *deleteNode, dir *os.Root, name string, emptied bool) bool {
 	info, err := dir.Lstat(name)
 	if err != nil {
 		return false
 	}
-	got, err := deleteMetadata(info, device)
+	got, err := entryMetadata(info, w.device, w.force)
 	if err != nil {
 		return false
 	}
@@ -365,15 +377,19 @@ func (n *deleteNode) matches(dir *os.Root, name string, device int32, emptied bo
 		// link count. A non-empty directory still cannot be removed.
 		return n.isDir() && got.ino == n.meta.ino && got.mode == n.meta.mode && got.flags == n.meta.flags
 	}
+	if updated, ok := w.aliases[n.meta.ino]; ok {
+		return got == updated
+	}
 	return got == n.meta
 }
 
-func (n *deleteNode) remove(ctx context.Context, dir *os.Root, device int32, started *bool) error {
+func (w *deleteWalk) remove(n *deleteNode, dir *os.Root, started *bool) error {
+	ctx := w.ctx
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if n.isDir() {
-		if !n.matches(dir, n.name, device, false) {
+		if !w.matches(n, dir, n.name, false) {
 			return errDeleteChanged
 		}
 		child, err := dir.OpenRoot(n.name)
@@ -381,17 +397,20 @@ func (n *deleteNode) remove(ctx context.Context, dir *os.Root, device int32, sta
 			return errDeleteChanged
 		}
 		defer child.Close()
-		if !n.matches(child, ".", device, false) {
+		if !w.matches(n, child, ".", false) {
 			return errDeleteChanged
 		}
 		for i := range n.children {
-			if err := n.children[i].remove(ctx, child, device, started); err != nil {
+			if err := w.remove(&n.children[i], child, started); err != nil {
 				return err
 			}
 		}
 	}
-	if !n.matches(dir, n.name, device, len(n.children) > 0) || ctx.Err() != nil {
+	if !w.matches(n, dir, n.name, len(n.children) > 0) || ctx.Err() != nil {
 		return errDeleteChanged
+	}
+	if w.force && !n.isDir() && n.meta.links > 1 {
+		return w.removeHardLink(dir, n, started)
 	}
 	// Never recurse into unreviewed content. Remove can only unlink this
 	// single named file or an already-empty directory relative to dir.
@@ -402,14 +421,30 @@ func (n *deleteNode) remove(ctx context.Context, dir *os.Root, device int32, sta
 	return nil
 }
 
-// Keep the parent descriptor open from verification through the final
-// removal. Bind its inode too, even if a target was moved into a new parent.
 func inspectDelete(ctx context.Context, home string, s autoSource, mounts []string, finalCheck func() error) ([32]byte, error) {
-	var stamp [32]byte
 	c := s.candidate()
 	id := s.identity()
-	parent := filepath.Dir(c.Path)
-	if parent == "/" || !clearOfMounts(c.Path, mounts) {
+	w := deleteWalk{ctx: ctx, device: id.device, hash: sha256.New(), remaining: 1_000_000, record: finalCheck != nil,
+		cache: s.temp == nil && s.file == nil, goBuild: c.Path == filepath.Join(home, "Library/Caches/go-build"),
+		trivy: c.Path == filepath.Join(home, "Library/Caches/trivy/db") || s.file != nil && s.file.Kind == "工具缓存" && filepath.Base(c.Path) == "trivy.db"}
+	if w.cache && s.item.Group == "cache" {
+		chromeRoot := filepath.Join(home, "Library/Application Support/Google/Chrome")
+		w.chrome = c.Path == filepath.Join(chromeRoot, "GraphiteDawnCache") || c.Path == filepath.Join(chromeRoot, "Default/DawnWebGPUCache")
+	}
+	wantDir := s.file == nil && (s.temp == nil || s.temp.Dir)
+	var expected *[32]byte
+	if finalCheck != nil {
+		expected = &s.stamp
+	}
+	return w.inspect(c.Path, id, wantDir, s.temp != nil, mounts, expected, finalCheck)
+}
+
+// Keep the parent descriptor open from verification through the final
+// removal. Bind its inode too, even if a target was moved into a new parent.
+func (w *deleteWalk) inspect(path string, id autoIdentity, wantDir, sharedTemp bool, mounts []string, expected *[32]byte, finalCheck func() error) ([32]byte, error) {
+	var stamp [32]byte
+	parent := filepath.Dir(path)
+	if parent == "/" || !clearOfMounts(path, mounts) {
 		return stamp, errDeleteChanged
 	}
 	const noFollowAny = 0x20000000
@@ -421,7 +456,7 @@ func inspectDelete(ctx context.Context, home string, s autoSource, mounts []stri
 	var st syscall.Stat_t
 	var fs syscall.Statfs_t
 	if syscall.Fstat(fd, &st) != nil || syscall.Fstatfs(fd, &fs) != nil || fs.Flags&0x1000 == 0 || st.Dev != id.device ||
-		(st.Uid != uint32(os.Getuid()) && !(s.temp != nil && parent == "/private/tmp" && st.Uid == 0 && st.Mode&syscall.S_ISVTX != 0)) {
+		(st.Uid != uint32(os.Getuid()) && !(sharedTemp && parent == "/private/tmp" && st.Uid == 0 && st.Mode&syscall.S_ISVTX != 0)) {
 		return stamp, errDeleteChanged
 	}
 	dir, err := os.OpenRoot(parent)
@@ -433,38 +468,31 @@ func inspectDelete(ctx context.Context, home string, s autoSource, mounts []stri
 	if err != nil || info.Sys().(*syscall.Stat_t).Ino != st.Ino || info.Sys().(*syscall.Stat_t).Dev != st.Dev {
 		return stamp, errDeleteChanged
 	}
-	w := deleteWalk{ctx: ctx, device: id.device, hash: sha256.New(), remaining: 1_000_000, record: finalCheck != nil,
-		cache: s.temp == nil && s.file == nil, goBuild: c.Path == filepath.Join(home, "Library/Caches/go-build"),
-		trivy: c.Path == filepath.Join(home, "Library/Caches/trivy/db") || s.file != nil && s.file.Kind == "工具缓存" && filepath.Base(c.Path) == "trivy.db"}
-	if w.cache && s.item.Group == "cache" {
-		chromeRoot := filepath.Join(home, "Library/Application Support/Google/Chrome")
-		w.chrome = c.Path == filepath.Join(chromeRoot, "GraphiteDawnCache") || c.Path == filepath.Join(chromeRoot, "Default/DawnWebGPUCache")
-	}
 	var buf [8]byte
 	binary.LittleEndian.PutUint64(buf[:], st.Ino)
 	w.hash.Write(buf[:])
-	node, err := w.read(dir, filepath.Base(c.Path), 0)
+	node, err := w.read(dir, filepath.Base(path), 0)
 	if err != nil {
 		return stamp, err
 	}
 	w.hash.Sum(stamp[:0])
-	wantDir := s.file == nil && (s.temp == nil || s.temp.Dir)
+
 	if node.meta.ino != id.inode || node.isDir() != wantDir {
 		return stamp, errDeleteChanged
 	}
-	if finalCheck == nil {
+	if expected == nil {
 		return stamp, nil
 	}
-	if stamp != s.stamp {
+	if stamp != *expected || finalCheck == nil || !w.record {
 		return stamp, errDeleteChanged
 	}
-	// A large cache can take time to enumerate. Check open files and Git
+	// A large cache can take time to enumerate. Check file identity and Git
 	// state after that walk, while still holding the parent descriptor.
 	if err := finalCheck(); err != nil {
 		return stamp, err
 	}
 	currentMounts, err := deleteMounts()
-	if err != nil || !clearOfMounts(c.Path, currentMounts) {
+	if err != nil || !clearOfMounts(path, currentMounts) {
 		return stamp, errDeleteChanged
 	}
 	if resolved, err := filepath.EvalSymlinks(parent); err != nil || resolved != parent {
@@ -474,7 +502,7 @@ func inspectDelete(ctx context.Context, home string, s autoSource, mounts []stri
 		return stamp, errDeleteChanged
 	}
 	started := false
-	if err := node.remove(ctx, dir, id.device, &started); err != nil {
+	if err := w.remove(&node, dir, &started); err != nil {
 		if started {
 			return stamp, errDeletePartial
 		}
@@ -517,17 +545,10 @@ func (a *app) deleteAutoSource(ctx context.Context, s autoSource, roots []tempfi
 		if err := tempfiles.Check(ctx, roots, *t); err != nil || !sameTemp(*t) {
 			return receipt{}, staleGroup
 		}
-		usage := a.tempUsage(ctx, a.home, rootPaths(roots)...)
-		if why := usage.Reason(t.Path); why != "" {
-			return receipt{}, errors.New(why)
-		}
-		if err := tempfiles.Check(ctx, roots, *t); err != nil || !sameTemp(*t) {
-			return receipt{}, staleGroup
-		}
 		rec.Temporary, rec.Artifact, rec.Name = true, !t.Dir, "临时项 · "+c.Name
 	case s.file != nil:
 		// A single file needs no subtree scan. Revalidate its Git binding
-		// and activity in the final check below, immediately before unlink.
+		// and Codex session in the final check below, immediately before unlink.
 		rec.Artifact, rec.Name = true, "工作树产物 · "+c.Name
 	default:
 		item := *s.item
@@ -553,12 +574,11 @@ func (a *app) deleteAutoSource(ctx context.Context, s autoSource, roots []tempfi
 	finalCheck := func() error {
 		switch {
 		case s.temp != nil:
-			usage := a.tempUsage(ctx, a.home, rootPaths(roots)...)
-			if why := usage.Reason(c.Path); why != "" {
-				return errors.New(why)
+			if err := tempfiles.Check(ctx, roots, *s.temp); err != nil || !sameTemp(*s.temp) {
+				return staleGroup
 			}
 		case s.file != nil:
-			if err := a.checkActivity(ctx, *s.item, s.item.Path); err != nil {
+			if err := a.checkSession(ctx, *s.item, s.item.Path); err != nil {
 				return err
 			}
 			if err := advice.RecheckArtifact(ctx, a.home, *s.item, *s.file); err != nil {

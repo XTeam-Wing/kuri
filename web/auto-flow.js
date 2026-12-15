@@ -16,20 +16,22 @@ window.autoBoard=(()=>{
  }
  function invalidate(){
   if(current.phase==='moving')return;
-  interrupt();seen='';expires=0;stopped=false
+  interrupt();seen='';expires=0;stopped=false;
+  scanning('正在更新审核清单…')
  }
  function enter(){
-  if(current.phase==='ready'&&Date.now()>=expires)expired();
+  if(current.phase==='ready'&&!current.expired&&Date.now()>=expires)expired();
   window.kuriAuto.render(current);
   if(state)observe(state)
  }
  function expired(){
   if(current.phase!=='ready')return;
-  update({phase:'error',message:'审核清单已过期，请重新分析。',rows:[],version:''})
+  interrupt();
+  update({expired:true,background:false,message:'当前显示上次清单。执行许可已过期，请重新分析后再清理。'})
  }
- function ready(message){
+ function ready(message,background=false){
   if(Date.now()>=expires)return update({phase:'error',message:'清单已过期，请重新分析。',rows:[]});
-  update({phase:'ready',message});
+  update({phase:'ready',message,background});
   clearTimeout(expiresTimer);
   expiresTimer=setTimeout(expired,expires-Date.now()+100)
  }
@@ -57,9 +59,9 @@ window.autoBoard=(()=>{
   const payload=automatic&&providers.payload();
   let notice=scanWarning;
   try{
-   scanning('正在归类临时目录，核对所属项目和应用占用…');
+   scanning('正在归类临时目录，核对来源和所属项目…');
    for(;;){
-    const data=await api('/api/organize',{},signal);
+    const data=await window.kuriOrganize.read();
     if(!safe())return;
     if(!data.scanning)break;
     await new Promise(resolve=>setTimeout(resolve,900));
@@ -76,7 +78,9 @@ window.autoBoard=(()=>{
    const mode=payload?providers.label(payload.provider):'基础规则';
    draw({phase:'analyzing',version:plan.ticket,rows,total:plan.total,completed:0,
     message:payload?'正在使用 '+mode+' 评估去标识的用途、活动和重建成本。':'正在整理审核清单…'});
-   if(!payload)return ready(notice||'已按基础规则生成清单。启用 AI 服务后可自动评估清理影响。');
+   if(!payload)return ready('基础规则已推荐 '+rows.filter(r=>r.selected).length+' 项。可全选当前筛选下的清理项。'+notice);
+   const priority=plan.priority??plan.total;
+   if(priority===0&&plan.total)ready('暂无自动预选项。可全选可清理项，AI 正在补充用途。',true);
    const byID=new Map(rows.map(r=>[r.id,r]));
    let completed=0,warning='';
    while(completed<plan.total){
@@ -90,12 +94,13 @@ window.autoBoard=(()=>{
      row.reason=change.reason;row.selected=row.kind!=='protected'&&change.selected
     }
     completed=batch.completed;warning=batch.warning||warning;
-    update({completed,message:mode+' 正在评估 '+completed+' / '+plan.total+' 组，按相同证据合并请求。'})
+    if(completed<priority)update({completed,message:mode+' 正在评估优先清理范围 '+completed+' / '+priority+' 组…'});
+    else if(completed<plan.total)ready('已推荐 '+rows.filter(r=>r.selected).length+' 项，现可清理。AI 正在补充说明 '+completed+' / '+plan.total+' 组。'+warning,true)
    }
-   ready(warning+notice||'分析完成。核对已选项，确认后将永久删除。')
+   ready((warning||'AI 分析完成，推荐 '+rows.filter(r=>r.selected).length+' 项。')+notice)
   }catch(error){
    if(!safe())return;
-   if(current.phase==='analyzing')ready(error.message+' 未完成评估的项目不预选。');
+   if(current.phase==='analyzing'||current.phase==='ready')ready(error.message+' 未完成评估的项目不预选。');
    else update({phase:'error',message:error.message,rows:[]})
   }finally{if(job===epoch)controller=null}
  }
@@ -122,7 +127,7 @@ window.autoBoard=(()=>{
    return
   }
   interrupt();stopped=true;
-  if(current.phase==='analyzing')return ready('已停止 AI 分析。未完成评估的项目未预选。');
+  if(current.phase==='analyzing'||current.phase==='ready')return ready('已停止 AI 分析。未完成评估的项目未预选。');
   if(current.phase==='scanning'){
    update({phase:'error',message:'本次整理已停止，没有删除文件。'});
    if(state?.scanning){await api('/api/stop',{});refresh()}
@@ -131,10 +136,10 @@ window.autoBoard=(()=>{
  async function execute(ids){
   if(current.phase!=='ready'||!ids.length||operation||state.busy||state.scanning)return;
   if(Date.now()>=expires)return expired();
-  clearTimeout(expiresTimer);
+  interrupt();
   const ticket=current.version;
   operation=true;
-  draw({phase:'moving',version:ticket,rows:[],completed:0,total:ids.length,moved:0,message:'逐项复核状态，跳过已变化或正在使用的内容。'});
+  draw({phase:'moving',version:ticket,rows:[],completed:0,total:ids.length,moved:0,message:'逐项核对目标，跳过已变化或无法核实的内容。'});
   async function progress(){
    if(current.phase!=='moving')return;
    try{
@@ -152,7 +157,7 @@ window.autoBoard=(()=>{
   }catch(error){update({phase:'error',message:error.message+' 可在清理记录中核对是否已有项目完成。'})}
   finally{
    clearTimeout(progressTimer);
-   operation=false;selected.clear();window.kuriOrganize.changed();refresh()
+   operation=false;selected.clear();refresh()
   }
  }
  window.autoExecute=ids=>{void execute(ids)};

@@ -1,24 +1,21 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 	"kuri/internal/tempfiles"
 )
 
 // Use real temporary files, a disposable Git worktree and a private fake Trash.
-// Process probes and temporary roots are always injected by the fixture.
+// Temporary roots never include the real system temp directory.
 func autoMixedFixture(t *testing.T) (*app, advice.Item, string) {
 	t.Helper()
 	a, tree := artifactApp(t)
@@ -27,7 +24,6 @@ func autoMixedFixture(t *testing.T) (*app, advice.Item, string) {
 	a.tempRoots = func() []tempfiles.Root {
 		return []tempfiles.Root{{Path: tmp, Label: "测试目录"}, {Path: second, Label: "另一目录"}}
 	}
-	a.tempUsage = func(ctx context.Context, h string, roots ...string) *activity.Snapshot { return idleUsage(ctx, h) }
 	if err := os.Mkdir(second, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -44,11 +40,10 @@ func autoMixedFixture(t *testing.T) (*app, advice.Item, string) {
 			t.Fatal(err)
 		}
 	}
-	usage := idleUsage(t.Context(), a.home)
 	if err := advice.Discover(t.Context(), a.home, func(i advice.Item) {
 		if i.Path == filepath.Join(a.home, goCache) || i.Path == filepath.Join(a.home, pnpmStore) {
 			a.mu.Lock()
-			a.items[i.ID] = annotate(i, usage, time.Now())
+			a.items[i.ID] = annotate(i, time.Now())
 			a.mu.Unlock()
 		}
 	}); err != nil {
@@ -227,22 +222,35 @@ func TestAutoRecheckEachSource(t *testing.T) {
 	}
 }
 
-func TestAutoStopAndActivity(t *testing.T) {
-	a, _ := trashFixture(t)
+func TestAutoStopAtNextSource(t *testing.T) {
+	a, _, tmp := autoMixedFixture(t)
 	p := autoPreviewFixture(t, a)
-	q := request{Name: "permanent", Confirm: p.Ticket, IDs: []string{p.Items[1].ID, p.Items[0].ID}}
-	previous := a.loadUsage
-	a.loadUsage = func(ctx context.Context, home string) *activity.Snapshot {
+	var logID, tempID string
+	for _, row := range p.Items {
+		switch row.Kind {
+		case "temp":
+			tempID = row.ID
+		case "artifact":
+			if row.Name == "first.log" {
+				logID = row.ID
+			}
+		}
+	}
+	if logID == "" || tempID == "" {
+		t.Fatal("missing fixture entries")
+	}
+	// The server processes the larger log first even if the IDs are reversed.
+	q := request{Name: "permanent", Confirm: p.Ticket, IDs: []string{tempID, logID}}
+	roots := a.tempRoots
+	a.tempRoots = func() []tempfiles.Root {
 		if _, err := a.artifactProgress("other", true); err == nil {
 			t.Fatal("foreign stop")
 		}
-		if progress, err := a.artifactProgress(q.Confirm, false); err != nil || progress.Moved == 0 {
-			return previous(ctx, home)
+		progress, err := a.artifactProgress(q.Confirm, true)
+		if err != nil || !progress.Stopping || progress.Moved != 1 {
+			t.Fatalf("stop refused or out of order: %+v, %v", progress, err)
 		}
-		if progress, err := a.artifactProgress(q.Confirm, true); err != nil || !progress.Stopping {
-			t.Fatal("stop refused")
-		}
-		return previous(ctx, home)
+		return roots()
 	}
 	out, err := a.moveAuto(t.Context(), q)
 	if err != nil || out.Moved != 1 || len(out.Failed) != 1 || a.busy {
@@ -251,15 +259,8 @@ func TestAutoStopAndActivity(t *testing.T) {
 	if _, err := a.artifactProgress(q.Confirm, false); err == nil {
 		t.Fatal("stale progress")
 	}
-	if _, err := os.Lstat(p.Items[0].Path); !os.IsNotExist(err) {
-		t.Fatal("client reordered entries")
-	}
-	a.loadUsage = previous
-	second := autoPreviewFixture(t, a)
-	a.loadUsage = func(context.Context, string) *activity.Snapshot { return &activity.Snapshot{} }
-	out, err = a.moveAuto(t.Context(), request{Name: "permanent", Confirm: second.Ticket, IDs: []string{second.Items[0].ID}})
-	if err != nil || out.Moved != 0 || len(out.Failed) != 1 {
-		t.Fatalf("incomplete usage %+v %v", out, err)
+	if _, err := os.Lstat(filepath.Join(tmp, "first-test.log")); err != nil {
+		t.Fatal("deleted after stop")
 	}
 }
 
@@ -297,7 +298,7 @@ func TestAutoPreviewSupersedesPendingAndRejectsStaleTemp(t *testing.T) {
 	a, _ := testOrganize(t)
 	loadedGroups(t, a)
 	a.move = func(string) (string, error) { t.Fatal("unexpected stale temp move"); return "", nil }
-	for _, change := range []string{"manual", "active", "refresh"} {
+	for _, change := range []string{"manual", "ineligible", "refresh"} {
 		p := autoPreviewFixture(t, a)
 		if len(p.Items) != 2 {
 			t.Fatalf("expected two old logs, got %+v", p.Items)
@@ -317,7 +318,7 @@ func TestAutoPreviewSupersedesPendingAndRejectsStaleTemp(t *testing.T) {
 			loadedGroups(t, a)
 		} else {
 			e := *a.autoPlan.sources[c.ID].temp
-			if change == "active" {
+			if change == "ineligible" {
 				e.Eligible = false
 			} else {
 				e.Manual = true
@@ -337,38 +338,100 @@ func TestAutoPreviewSupersedesPendingAndRejectsStaleTemp(t *testing.T) {
 
 func TestAutoConcurrentPreviews(t *testing.T) {
 	a, _ := trashFixture(t)
-	entered, proceed := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	a.loadUsage = func(ctx context.Context, home string) *activity.Snapshot {
-		wait := false
-		once.Do(func() { close(entered); wait = true })
-		if wait {
-			<-proceed
-		}
-		return idleUsage(ctx, home)
+	type result struct {
+		p   *autoPlan
+		err error
 	}
-	done := make(chan error, 1)
-	go func() { _, err := a.previewAuto(t.Context()); done <- err }()
-	<-entered
-	p, err := a.previewAuto(t.Context())
-	close(proceed)
-	earlier := <-done
-	if err != nil || !errors.Is(earlier, staleAuto) || a.autoPlan.Ticket != p.Ticket {
-		t.Fatalf("late preview replaced newer one: %v %v", earlier, err)
+	const attempts = 6
+	start := make(chan struct{})
+	done := make(chan result, attempts)
+	for range attempts {
+		go func() {
+			<-start
+			p, err := a.previewAuto(t.Context())
+			done <- result{p, err}
+		}()
+	}
+	close(start)
+	var issued []*autoPlan
+	for range attempts {
+		r := <-done
+		if r.err == nil {
+			issued = append(issued, r.p)
+		} else if !errors.Is(r.err, staleAuto) {
+			t.Errorf("unexpected preview error: %v", r.err)
+		}
+	}
+	current := 0
+	for _, p := range issued {
+		if p == nil || len(p.Items) == 0 {
+			t.Fatal("empty concurrent preview")
+		}
+		a.mu.Lock()
+		valid := a.validAuto(p.Ticket)
+		a.mu.Unlock()
+		if valid {
+			current++
+			continue
+		}
+		q := request{Name: "permanent", Confirm: p.Ticket, IDs: []string{p.Items[0].ID}}
+		if _, err := a.selectAuto(q); !errors.Is(err, staleAuto) {
+			t.Fatal("previous preview accepted")
+		}
+	}
+	if current != 1 {
+		t.Fatalf("%d concurrent previews remain valid", current)
 	}
 }
 
-func TestAutoReviewShowsActivitySinceScan(t *testing.T) {
-	a, items := trashFixture(t)
-	a.loadUsage = func(context.Context, string) *activity.Snapshot { return &activity.Snapshot{} }
+func TestAutoReviewOpenArchive(t *testing.T) {
+	a, tree := artifactApp(t)
+	dir := filepath.Join(tree.Path, ".local", "outputs")
+	target := filepath.Join(dir, "second.zip")
+	sibling := filepath.Join(dir, "secret.zip")
+	// Simulate a viewer holding an unrelated file open when the plan is made.
+	other, err := os.Open(sibling)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
 	plan, err := a.prepareReview(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
+	var id string
 	for _, r := range plan.Rows {
-		if r.ItemID == items[goCache].ID && r.Kind == "protected" && !r.Selected && strings.Contains(r.Reason, "占用") {
-			return
+		if r.Kind == "artifact" && r.Path == target {
+			if r.Selected {
+				t.Fatal("archive preselected without review")
+			}
+			id = r.ID
 		}
 	}
-	t.Fatal("missing reason for a new activity restriction")
+	if id == "" {
+		t.Fatal("open sibling blocked archive review")
+	}
+	// Open the reviewed archive as well. A read handle is not a change.
+	f, err := os.Open(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	q := request{Name: "permanent", Confirm: plan.Ticket, IDs: []string{id}}
+	out, err := a.moveAuto(t.Context(), q)
+	if err != nil || out.Moved != 1 || len(out.Failed) > 0 || len(a.history) != 1 || !a.history[0].Permanent || a.history[0].Path != target {
+		t.Fatalf("archive deletion: %+v %v", out, err)
+	}
+	if _, err = os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatal("archive path remains")
+	}
+	for _, name := range []string{sibling, filepath.Join(tree.Path, "edit.go"), filepath.Join(tree.Path, ".local/logs/first.log")} {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatal("unselected file lost")
+		}
+	}
+	var buf [1]byte
+	if _, err = f.Read(buf[:]); err != nil || buf[0] != 'b' {
+		t.Fatal("expected original open descriptor to remain readable")
+	}
 }

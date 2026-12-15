@@ -10,19 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 )
-
-// A pre-cancelled Load initializes the snapshot's private fields without
-// inspecting a real process. Mark this empty fixture as a completed probe.
-func idleUsage(ctx context.Context, home string) *activity.Snapshot {
-	stopped, cancel := context.WithCancel(ctx)
-	cancel()
-	s := activity.Load(stopped, home)
-	s.Complete = true
-	return s
-}
 
 func setThread(t *testing.T, home, root string, pinned int, last int64) {
 	t.Helper()
@@ -57,17 +46,20 @@ func TestTrashRejectsIncompleteProfiles(t *testing.T) {
 
 func TestTrashChecksEveryMove(t *testing.T) {
 	instance, items := trashFixture(t)
-	count := 0
-	instance.loadUsage = func(ctx context.Context, home string) *activity.Snapshot {
-		count++
-		if count == 1 {
-			return idleUsage(ctx, home)
+	move := instance.move
+	instance.move = func(src string) (string, error) {
+		if src != items[goCache].Path {
+			t.Fatal("changed cache reached move")
 		}
-		return &activity.Snapshot{}
+		dest, err := move(src)
+		if err == nil {
+			err = os.WriteFile(filepath.Join(items[npmCache].Path, "new"), []byte("changed"), 0600)
+		}
+		return dest, err
 	}
 	res, err := instance.trash(t.Context(), trashRequest(items[goCache], items[npmCache]))
-	if err != nil || count != 2 || res.Moved != 1 || len(res.Failed) != 1 || instance.busy {
-		t.Fatalf("result %+v count=%d err=%v", res, count, err)
+	if err != nil || res.Moved != 1 || len(res.Failed) != 1 || instance.busy {
+		t.Fatalf("result %+v err=%v", res, err)
 	}
 	assertPayload(t, items[npmCache].Path, npmCache)
 }
@@ -95,13 +87,27 @@ func TestTrashRejectsReplacedDirectory(t *testing.T) {
 					}
 				}
 			}
+			request := trashRequest(item)
+			want := 0
 			if when == "before" {
 				swap()
 			} else {
-				instance.loadUsage = func(ctx context.Context, home string) *activity.Snapshot { swap(); return idleUsage(ctx, home) }
+				// Replace the next directory with identical-looking content after
+				// the first move, once the complete selection has been accepted.
+				request = trashRequest(items[npmCache], item)
+				want = 1
+				move := instance.move
+				instance.move = func(src string) (string, error) {
+					if src != items[npmCache].Path {
+						t.Fatal("replaced entry reached move")
+					}
+					dest, err := move(src)
+					swap()
+					return dest, err
+				}
 			}
-			out, err := instance.trash(t.Context(), trashRequest(item))
-			if err != nil || out.Moved != 0 || len(out.Failed) != 1 {
+			out, err := instance.trash(t.Context(), request)
+			if err != nil || out.Moved != want || len(out.Failed) != 1 {
 				t.Fatalf("replacement was not blocked: %+v %v", out, err)
 			}
 			assertPayload(t, item.Path, goCache)
@@ -154,7 +160,7 @@ func TestDependencyRechecksOwningCheckout(t *testing.T) {
 }
 
 func TestTreeRechecksAfterPreview(t *testing.T) {
-	for _, change := range []string{"pinned", "recent", "switched", "process", "cancelled"} {
+	for _, change := range []string{"pinned", "recent", "switched", "cancelled"} {
 		t.Run(change, func(t *testing.T) {
 			instance, item := worktreeFixture(t)
 			permit, err := instance.previewTree(t.Context(), item.ID)
@@ -170,10 +176,8 @@ func TestTreeRechecksAfterPreview(t *testing.T) {
 				setThread(t, instance.home, item.Path, 0, time.Now().Unix())
 			case "switched":
 				setThreadBranch(t, instance.home, item.Path, 0, time.Now().Unix(), "previous")
-			case "process":
-				instance.loadUsage = func(context.Context, string) *activity.Snapshot { return nil }
 			case "cancelled":
-				instance.loadUsage = func(ctx context.Context, home string) *activity.Snapshot { cancel(); return idleUsage(ctx, home) }
+				cancel()
 			}
 			input := request{ID: item.ID, Path: item.Path, Confirm: permit.Ticket}
 			if err := instance.archiveTree(ctx, input); err == nil {

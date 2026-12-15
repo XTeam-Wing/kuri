@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 )
 
@@ -99,7 +98,7 @@ func TestAutoDeletePreflightBoundaries(t *testing.T) {
 	assertPayload(t, item.Path, goCache)
 }
 
-func TestAutoDeleteRechecksAfterActivity(t *testing.T) {
+func TestAutoDeleteRechecksAfterPreview(t *testing.T) {
 	for _, mode := range []string{"rewrite", "new child", "parent link", "replace parent", "link child"} {
 		t.Run(mode, func(t *testing.T) {
 			a, items := trashFixture(t)
@@ -124,32 +123,29 @@ func TestAutoDeleteRechecksAfterActivity(t *testing.T) {
 			if err = os.WriteFile(other, []byte("original"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			a.loadUsage = func(ctx context.Context, home string) *activity.Snapshot {
-				must := func(err error) {
-					if err != nil {
-						t.Fatal(err)
-					}
+			must := func(err error) {
+				if err != nil {
+					t.Fatal(err)
 				}
-				switch mode {
-				case "rewrite":
-					// Same name, size and mtime; ctime must still invalidate it.
-					time.Sleep(time.Millisecond)
-					must(os.WriteFile(path, []byte(strings.Repeat("x", len(goCache))), 0600))
-					must(os.Chtimes(path, before.ModTime(), before.ModTime()))
-				case "new child":
-					must(os.WriteFile(filepath.Join(item.Path, "other.bin"), []byte("new"), 0600))
-				case "parent link":
-					must(os.Rename(parent, parent+"-old"))
-					must(os.Symlink(parent+"-old", parent))
-				case "replace parent":
-					must(os.Rename(parent, parent+"-old"))
-					must(os.Mkdir(parent, 0700))
-					must(os.Rename(filepath.Join(parent+"-old", "go-build"), item.Path))
-				case "link child":
-					must(os.Rename(path, path+"-old"))
-					must(os.Symlink(other, path))
-				}
-				return idleUsage(ctx, home)
+			}
+			switch mode {
+			case "rewrite":
+				// Same name, size and mtime; ctime must still invalidate it.
+				time.Sleep(time.Millisecond)
+				must(os.WriteFile(path, []byte(strings.Repeat("x", len(goCache))), 0600))
+				must(os.Chtimes(path, before.ModTime(), before.ModTime()))
+			case "new child":
+				must(os.WriteFile(filepath.Join(item.Path, "other.bin"), []byte("new"), 0600))
+			case "parent link":
+				must(os.Rename(parent, parent+"-old"))
+				must(os.Symlink(parent+"-old", parent))
+			case "replace parent":
+				must(os.Rename(parent, parent+"-old"))
+				must(os.Mkdir(parent, 0700))
+				must(os.Rename(filepath.Join(parent+"-old", "go-build"), item.Path))
+			case "link child":
+				must(os.Rename(path, path+"-old"))
+				must(os.Symlink(other, path))
 			}
 			out, err := a.moveAuto(t.Context(), q)
 			if err != nil || out.Moved != 0 || len(out.Failed) != 1 || len(a.history) > 0 {
@@ -177,7 +173,7 @@ func TestAutoDeleteNestedCacheAndProtectedSibling(t *testing.T) {
 	}
 	if err := advice.Discover(t.Context(), a.home, func(i advice.Item) {
 		if i.ID == target.ID {
-			a.items[i.ID] = annotate(i, idleUsage(t.Context(), a.home), time.Now())
+			a.items[i.ID] = annotate(i, time.Now())
 		}
 	}); err != nil {
 		t.Fatal(err)
@@ -199,24 +195,45 @@ func TestAutoDeleteNestedCacheAndProtectedSibling(t *testing.T) {
 	assertPayload(t, items[npmCache].Path, npmCache)
 }
 
-func TestAutoDeleteStopsIfActiveAfterFinalWalk(t *testing.T) {
-	a, items := trashFixture(t)
-	p := autoPreviewFixture(t, a)
-	q := request{Name: "permanent", Confirm: p.Ticket, IDs: []string{p.Items[0].ID}}
-	calls := 0
-	a.loadUsage = func(ctx context.Context, home string) *activity.Snapshot {
-		calls++
-		if calls == 2 {
-			return &activity.Snapshot{}
-		}
-		return idleUsage(ctx, home)
+func TestAutoDeleteRechecksAfterFinalWalk(t *testing.T) {
+	for _, mode := range []string{"cancel", "write"} {
+		t.Run(mode, func(t *testing.T) {
+			a, _ := trashFixture(t)
+			p := autoPreviewFixture(t, a)
+			s := a.autoPlan.sources[p.Items[0].ID]
+			mounts, err := deleteMounts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			expected := errDeleteChanged
+			payload := filepath.Join(s.item.Path, "payload")
+			want, err := os.ReadFile(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checked := false
+			_, err = inspectDelete(ctx, a.home, s, mounts, func() error {
+				checked = true
+				if mode == "cancel" {
+					expected = context.Canceled
+					cancel()
+					return ctx.Err()
+				}
+				// A read handle is allowed, but a write after the final walk is a change.
+				want = []byte("changed after final walk")
+				return os.WriteFile(payload, want, 0600)
+			})
+			if !checked || !errors.Is(err, expected) {
+				t.Fatalf("final check ignored: %v", err)
+			}
+			got, err := os.ReadFile(payload)
+			if err != nil || string(got) != string(want) {
+				t.Fatal("changed payload lost")
+			}
+		})
 	}
-	out, err := a.moveAuto(t.Context(), q)
-	if err != nil || out.Moved != 0 || len(out.Failed) != 1 || calls != 2 {
-		t.Fatalf("final activity overlooked %+v %v", out, err)
-	}
-	assertPayload(t, items[goCache].Path, goCache)
-	assertPayload(t, items[npmCache].Path, npmCache)
 }
 
 const generatedGoReadme = `This directory holds cached build artifacts from the Go build system.
@@ -287,7 +304,7 @@ func verifySyntheticCache(t *testing.T, a *app, path string) func(bool) {
 	var found advice.Item
 	if err := advice.Discover(t.Context(), a.home, func(i advice.Item) {
 		if i.Path == path {
-			found = annotate(i, idleUsage(t.Context(), a.home), time.Now())
+			found = annotate(i, time.Now())
 		}
 	}); err != nil {
 		t.Fatal(err)
@@ -412,4 +429,36 @@ func TestAutoDeleteGoShardsAndCompilerProgram(t *testing.T) {
 	// A matching name in any other directory remains protected.
 	must(os.Mkdir(filepath.Join(items[npmCache].Path, "db"), 0700))
 	verifySyntheticCache(t, a, items[npmCache].Path)(false)
+}
+
+// Both automatic and explicitly forced deletions use this final, ordered
+// walk. Changes to later entries must stop it and report partial deletion.
+func TestAutoDeletePartialOnLateChange(t *testing.T) {
+	a, items := trashFixture(t)
+	item := items[goCache]
+	later := filepath.Join(item.Path, "second.bin")
+	if err := os.WriteFile(later, []byte("initial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := autoSource{item: &item}
+	mounts, err := deleteMounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.stamp, err = inspectDelete(t.Context(), a.home, s, mounts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = inspectDelete(t.Context(), a.home, s, mounts, func() error {
+		return os.WriteFile(later, []byte("modified during cleanup"), 0600)
+	})
+	if !errors.Is(err, errDeletePartial) {
+		t.Fatalf("missing partial removal result: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(item.Path, "payload")); !os.IsNotExist(err) {
+		t.Fatal("expected first file to be removed")
+	}
+	if got, err := os.ReadFile(later); err != nil || string(got) != "modified during cleanup" {
+		t.Fatal("changed file lost")
+	}
 }

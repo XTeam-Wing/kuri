@@ -11,7 +11,7 @@ import (
 	"kuri/internal/contextinfo"
 )
 
-// A legacy or partial scan must never implicitly opt out of activity checks.
+// Recommendations respect Codex session metadata, independent of open files.
 func eligible(item advice.Item) bool {
 	if item.Active != "" || (item.Risk != "low" && item.Risk != "review") {
 		return false
@@ -50,31 +50,24 @@ func checkoutFor(home string, item advice.Item) (string, error) {
 }
 
 // Recheck after potentially expensive filesystem scans, not once per batch.
-// The model's explanation and the cached activity snapshot grant no access.
+// The model's explanation and the cached session snapshot grant no access.
 func (instance *app) recheck(ctx context.Context, item advice.Item) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !eligible(item) || instance.loadUsage == nil {
+	if !eligible(item) {
 		return errors.New("保护状态不完整，请重新扫描")
 	}
 	root, err := checkoutFor(instance.home, item)
 	if err != nil {
 		return err
 	}
-	return instance.checkActivity(ctx, item, root)
+	return instance.checkSession(ctx, item, root)
 }
 
-func (instance *app) checkActivity(ctx context.Context, item advice.Item, root string) error {
-	if instance.loadUsage == nil {
-		return errors.New("无法检查进程占用，请重新扫描")
-	}
-	usage := instance.loadUsage(ctx, instance.home)
+func (instance *app) checkSession(ctx context.Context, item advice.Item, root string) error {
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	if reason := usage.Reason(item.Path); reason != "" {
-		return errors.New(reason)
 	}
 	if root == "" {
 		return nil

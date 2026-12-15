@@ -70,7 +70,7 @@ func TestAutoAssessDataBoundaryAndOutput(t *testing.T) {
 			}
 			for i, row := range rows {
 				e := input[i]
-				want := map[string]string{"用途": e.Purpose, "占用": e.Allocated, "独占": e.Exclusive, "来源类别": e.Origin, "距最近修改": e.Age, "文件类型": e.FileType, "文件数区间": e.Files, "占用检查": e.Activity, "重建成本": e.Recovery, "空间分布": e.Share}
+				want := map[string]string{"用途": e.Purpose, "占用": e.Allocated, "独占": e.Exclusive, "来源类别": e.Origin, "距最近修改": e.Age, "文件类型": e.FileType, "文件数区间": e.Files, "审核范围": e.Scope, "重建成本": e.Recovery, "空间分布": e.Share}
 				if e.Git != "" {
 					want["版本状态"] = e.Git
 				}
@@ -125,7 +125,7 @@ func TestAutoAssessRejectsUnsafeInput(t *testing.T) {
 		many[i] = assessmentInput()[0]
 	}
 	bad := [][]autoEvidence{many}
-	for _, field := range []string{"Purpose", "Allocated", "Exclusive", "Origin", "Age", "FileType", "Files", "Git", "Recovery", "Activity", "Share"} {
+	for _, field := range []string{"Purpose", "Allocated", "Exclusive", "Origin", "Age", "FileType", "Files", "Git", "Recovery", "Scope", "Share"} {
 		row := assessmentInput()[0]
 		reflect.ValueOf(&row).Elem().FieldByName(field).SetString("任意私密项目名称")
 		bad = append(bad, []autoEvidence{row})
@@ -204,7 +204,7 @@ func TestAutoEvidenceAgeAndEligibility(t *testing.T) {
 		}
 	}
 	for _, f := range []func(*advice.Item){
-		func(i *advice.Item) { i.Active = "占用" },
+		func(i *advice.Item) { i.Active = "会话置顶" },
 		func(i *advice.Item) { i.Context.Pinned = true },
 		func(i *advice.Item) { i.Context.LastActive = now.Unix() - 10 },
 		func(i *advice.Item) { i.Name = "诊断日志" },
@@ -256,11 +256,62 @@ func TestAutoEvidenceFileBoundaries(t *testing.T) {
 
 func TestAutoAssessCannotPromoteProtected(t *testing.T) {
 	input := assessmentInput()
-	input[0].Activity = "仅供核对"
+	input[0].Scope = "仅供核对"
 	body, _ := json.Marshal(map[string]string{"output_text": "[" + assessmentOne + "," + strings.Replace(assessmentTwo, "需复核", "可重建", 1) + "]"})
 	client := &http.Client{Transport: reviewTransport(func(r *http.Request) (*http.Response, error) { return reviewResponse(200, string(body)), nil })}
 	got, err := autoAssess(t.Context(), assessmentConfig(), assessmentFixtureKey, client, input)
 	if err != nil || len(got) != 2 || !got[0].Review || !got[1].Review || got[1].Summary == "" {
 		t.Fatalf("unexpected promotion %+v %v", got, err)
+	}
+}
+
+func TestQuickSelection(t *testing.T) {
+	now := time.Now()
+	tree := advice.Item{Group: "worktree", Branch: "topic", Profile: "blocked", Action: "reveal", ArtifactCount: 4, ArtifactBytes: 90e6}
+	old := now.Add(-8 * 24 * time.Hour).Unix()
+	for _, tt := range []struct {
+		name, tag, batch string
+		at               int64
+		want             bool
+	}{
+		{"tool-bin_1.7.2-4_amd64.deb", "下载包", batchBands[1], old, true},
+		{"package_01-2.2.0-py3-none-any.whl", "下载包", batchBands[2], old, true},
+		{"download.part", "下载分片", batchBands[2], old, true},
+		{"tool-bin_1.7.2-4_amd64.deb", "下载包", "", old, false},
+		{"tool-bin_1.7.2-4_amd64.deb", "下载包", batchBands[1], now.Unix(), false},
+		{"tool.deb", "下载包", batchBands[1], old, false},
+		{"test.zip", "压缩包", batchBands[1], old, false},
+	} {
+		r := autoCandidate{Kind: "artifact", Tag: tt.tag, Name: tt.name, Modified: tt.at, Size: 20e6, Private: 20e6, batch: tt.batch}
+		sig := explainCandidate(&r, tree, nil)
+		e := newAutoEvidence(r, tree, sig, now)
+		if !e.valid() || (r.Selected && e.canRecommend()) != tt.want {
+			t.Errorf("wrong suggestion for %s: %+v", tt.name, e)
+		}
+		dirty := tree
+		dirty.Changed = 1
+		if newAutoEvidence(r, dirty, sig, now).canRecommend() != tt.want {
+			t.Fatal("unrelated checkout changes affected a single ignored download")
+		}
+	}
+	for _, name := range []string{"npm 下载缓存", "pip 下载缓存", "浏览器图形缓存"} {
+		i := advice.Item{ID: "id", Name: name, Group: "cache", Action: "trash", Inode: 20, Size: 22e6, Private: 22e6, Risk: "review", Profile: "deep", Modified: now.Unix()}
+		r := autoCandidate{Kind: "cache", Size: i.Size, Private: i.Private, Modified: i.Modified}
+		if e := newAutoEvidence(r, i, anonymize(i), now); !e.canRecommend() {
+			t.Errorf("eligible cache missed: %+v", e)
+		}
+	}
+}
+
+func TestLargeCompilerCacheAndScope(t *testing.T) {
+	now := time.Now()
+	item := advice.Item{ID: "id", Name: "Go 构建缓存", Group: "cache", Icon: "go", Action: "trash", Inode: 9, Size: 2e9, Private: 2e9, Risk: "review", Profile: "deep", Modified: now.Unix()}
+	r := autoCandidate{Kind: "cache", Size: item.Size, Private: item.Private, Modified: item.Modified}
+	if !newAutoEvidence(r, item, anonymize(item), now).canRecommend() {
+		t.Fatal("large verified compiler cache missing")
+	}
+	r.Kind = "protected"
+	if newAutoEvidence(r, item, anonymize(item), now).canRecommend() {
+		t.Fatal("protected cache selected")
 	}
 }

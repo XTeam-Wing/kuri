@@ -37,10 +37,6 @@ func (a *app) previewTemp(ctx context.Context, q request) (*manualPermit, error)
 	if err = tempfiles.CheckManual(ctx, roots, e); err != nil || !sameTemp(e) {
 		return nil, staleGroup
 	}
-	usage := a.tempUsage(ctx, a.home, rootPaths(roots)...)
-	if why := usage.Reason(e.Path); why != "" {
-		return nil, errors.New(why)
-	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.organizer == nil || a.organizer.groups[q.ID] != g || a.busy || ctx.Err() != nil {
@@ -100,24 +96,20 @@ func (a *app) analyzeTemp(ctx context.Context, q request) (itemAnalysis, error) 
 	if err != nil {
 		return out, staleGroup
 	}
-	status := a.tempUsage(ctx, a.home, rootPaths(roots)...).Reason(e.Path)
 	out = itemAnalysis{Purpose: e.Purpose, Files: e.Files, Modified: e.Modified, Size: e.Size, Private: e.Private,
-		Active: status, Warning: e.Caution, Reason: e.Reason, Provider: "rules", Method: "rules"}
+		Warning: e.Caution, Reason: e.Reason, Provider: "rules", Method: "rules"}
 	out.AI = tempHint(e.Purpose)
-	if status != "" {
-		out.Reason = status
-		out.AI = "当前无法确认空闲，先结束关联任务再核对。"
-	} else if e.Size > 0 && e.Private < e.Size/2 {
+	if e.Size > 0 && e.Private < e.Size/2 {
 		out.AI += " 独占空间不足目录占用的一半。"
 	}
 	if !e.Manual && !e.Eligible {
 		out.Reason += " 受保护项目使用本次归类时的用量。"
 	}
 	row := autoCandidate{Kind: "protected", Tag: e.Kind, Size: e.Size, Private: e.Private, Modified: e.Modified, Reason: e.Reason}
-	if e.Eligible && status == "" {
+	if e.Eligible {
 		row.Kind = "temp"
 	}
-	out.explain(ctx, q, newAutoEvidence(row, advice.Item{Files: e.Files, Active: status}, tempSignal(e.Purpose, e.Size, e.Private, e.Unknown), time.Now()))
+	out.explain(ctx, q, newAutoEvidence(row, advice.Item{Files: e.Files}, tempSignal(e.Purpose, e.Size, e.Private, e.Unknown), time.Now()))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.organizer == nil || a.organizer.groups[q.ID] != g || ctx.Err() != nil {

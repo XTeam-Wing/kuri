@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 )
 
@@ -96,7 +95,7 @@ func classify(item advice.Item) (string, string) {
 	}
 }
 
-func annotate(item advice.Item, activityState *activity.Snapshot, now time.Time) advice.Item {
+func annotate(item advice.Item, now time.Time) advice.Item {
 	item.Purpose, item.Impact = classify(item)
 	if item.Source == "" {
 		item.Source = "目录类型"
@@ -112,10 +111,7 @@ func annotate(item advice.Item, activityState *activity.Snapshot, now time.Time)
 	}
 	item.Active = ""
 	if item.Action == "trash" || item.Group == "worktree" {
-		item.Active = activityState.Reason(item.Path)
-		if reason := item.Context.Protection(now); reason != "" {
-			item.Active = reason
-		}
+		item.Active = item.Context.Protection(now)
 	}
 	item.Profile = "manual"
 	switch {

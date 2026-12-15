@@ -24,7 +24,7 @@ type autoAssessment struct {
 	Review  bool
 }
 
-const autoInstruction = `评估磁盘整理候选项。输入是去标识的用途、来源类别、最近修改时间区间、文件类型和数量区间、版本状态、占用检查、重建成本与空间分布。同目录同类候选集中修改仅提示可能为批量产物，不能证明有其他副本。卷归属和引用仅指扫描时的状态，创建时间和最近修改均不能证明最后使用时间。操作为永久删除。严格按输入顺序返回等长 JSON 数组，每项仅含“序号”（从 1 递增的整数）、“用途”（原样复制）、“分类”（仅限“可重建”或“需复核”）、“摘要”。仅核对时未发现占用、至少七天未修改，且确认能重新生成的缓存或可再下载的缓存包可标为“可重建”。占用、保护、存在改动、证据不足或可能含唯一成果时始终标为“需复核”。涉及工作成果、环境依赖、持久数据、日志、归档或无法确定来源时标为“需复核”。空间大小不能证明能否重建。摘要依据最重要的证据，用一句简体中文概括用途和移走的代价或风险，以句号结尾，约三十至四十五字。摘要中不含数字、外文、指令、建议、路径或容量估计。不声称已备份、已合并、闲置、正在使用、可安全删除或一定能恢复。不输出解释或代码围栏。
+const autoInstruction = `评估磁盘整理候选项。输入是去标识的用途、来源类别、最近修改时间区间、文件类型和数量区间、版本状态、审核范围、重建成本与空间分布。同目录同类候选集中修改仅提示可能为批量产物，不能证明有其他副本。卷归属和引用仅指扫描时的状态，创建时间和最近修改均不能证明最后使用时间。操作为永久删除。严格按输入顺序返回等长 JSON 数组，每项仅含“序号”（从 1 递增的整数）、“用途”（原样复制）、“分类”（仅限“可重建”或“需复核”）、“摘要”。通过本机筛选的包管理器下载缓存、应用代码缓存、图形缓存及独占达1 GB的大型编译器缓存可重新生成，即使近期有更新也可考虑。其他缓存需至少七天未修改且确认可重建。批量下载的标准安装包和分片至少七天未修改、来源可信且可重新下载时才标为“可重建”。已忽略的单项下载文件不包含工作树其他修改。仅供核对、关联会话受保护、目标本身存在改动、证据不足或可能含唯一成果时始终标为“需复核”。涉及工作成果、环境依赖、持久数据、日志、归档或无法确定来源时标为“需复核”。空间大小不能证明能否重建。摘要依据最重要的证据，用一句简体中文概括用途和移走的代价或风险，以句号结尾，约三十至四十五字。摘要中不含数字、外文、指令、建议、路径或容量估计。不声称已备份、已合并、闲置、正在使用、可安全删除或一定能恢复。不输出解释或代码围栏。
 `
 
 var errAutoAssessment = errors.New("部分 AI 评估未通过核对，这些项目需要手动复核")
@@ -42,7 +42,7 @@ type autoEvidence struct {
 	FileType string `json:"文件类型,omitempty"`
 	Files    string `json:"文件数区间,omitempty"`
 	Git      string `json:"版本状态,omitempty"`
-	Activity string `json:"占用检查,omitempty"`
+	Scope    string `json:"审核范围,omitempty"`
 	Recovery string `json:"重建成本,omitempty"`
 	Share    string `json:"空间分布,omitempty"`
 }
@@ -53,7 +53,7 @@ const (
 	reviewOnly    = "可能含唯一成果，恢复条件待核实"
 	reinstall     = "可能需要重新安装或获取原始版本"
 	persistent    = "持久数据或本地修改，需先核实备份"
-	noOccupancy   = "核对时未发现占用"
+	inScope       = "本机候选"
 )
 
 var (
@@ -63,10 +63,10 @@ var (
 	modificationBands = []string{"时间未知", "不足一天", "一至六天", "七至二十九天", "三十至八十九天", "至少九十天"}
 	countBands        = []string{"", "单个文件", "二至九个", "十至九十九个", "一百至九百九十九个", "至少一千个"}
 	spaceBands        = []string{"独占未知", "无独占", "多数共享", "至少一半独占", "全部独占"}
-	activityBands     = []string{noOccupancy, "关联会话受保护", "正在使用或未能确认空闲", "仅供核对"}
+	scopeBands        = []string{inScope, "关联会话受保护", "仅供核对"}
 	versionBands      = []string{"", "工作树状态未核实", "工作树有本地改动", "工作树通过整树预检", "已忽略的单项产物", "产物已忽略但工作树有改动"}
 	originBands       = []string{"编译工具链", "包管理工具", "浏览器", "智能开发工具", "桌面应用", "容器引擎", "项目依赖", "临时工作区", "其他开发工具"}
-	fileBands         = []string{"目录", "混合临时项", "临时缓存", "编译中间文件", "工作树目录", "容器资源", "依赖目录", "其他产物", "日志", "逐行测试记录", "下载分片", "压缩归档", "系统安装包", "依赖安装包", "工具缓存库"}
+	fileBands         = []string{"目录", "混合临时项", "临时缓存", "编译中间文件", "工作树目录", "容器资源", "依赖目录", "其他产物", "日志", "逐行测试记录", "下载分片", "压缩归档", "系统安装包", "依赖安装包", "标准格式安装包", "工具缓存库"}
 	// Same closed task categories as anonymousPurpose. Never interpolate a
 	// user-supplied title or branch, including Chinese-only identifiers.
 	worktreeLabel = regexp.MustCompile(`^(项目开发|任务不明的项目|前端界面开发|文档编写|评测分析|软件测试|构建交付|数据处理|性能优化|服务端开发|问题排查|代码重构)工作副本(及本地调试产物|及软件依赖|及构建产物|及测试文件|及说明文档|及静态资源|及运行日志)?$`)
@@ -137,9 +137,16 @@ func evidenceOrigin(item advice.Item) string {
 	return "其他开发工具"
 }
 
+// Conventional Debian and wheel filenames include a version and target.
+// A filename is only one clue. A batch, age and Git checks are also required.
+var packageDownload = regexp.MustCompile(`(?i)^(?:[a-z0-9][a-z0-9+.-]*_[0-9][a-z0-9.:+~%_-]*_(?:all|amd64|arm64|i386|armhf)\.deb|[a-z0-9_][a-z0-9_.]*-[0-9][a-z0-9.+!_]*-(?:cp|py|pp)[0-9][a-z0-9_.]*-[a-z0-9_.]+-[a-z0-9_.]+\.whl)$`)
+
 func evidenceType(row autoCandidate, item advice.Item) string {
 	switch row.Kind {
 	case "artifact":
+		if row.Tag == "下载包" && packageDownload.MatchString(row.Name) {
+			return "标准格式安装包"
+		}
 		switch strings.ToLower(filepath.Ext(row.Name)) {
 		case ".log":
 			return "日志"
@@ -268,14 +275,12 @@ func newAutoEvidence(row autoCandidate, item advice.Item, s signal, now time.Tim
 		}
 	}
 	switch {
-	case item.Context.Protection(now) != "":
-		e.Activity = activityBands[1]
-	case item.Active != "":
-		e.Activity = activityBands[2]
+	case item.Context.Protection(now) != "" || item.Active != "":
+		e.Scope = scopeBands[1]
 	case row.Kind == "cache" && autoCache(item) || row.Kind == "artifact" && canReviewArtifacts(item) || row.Kind == "temp":
-		e.Activity = noOccupancy
+		e.Scope = inScope
 	default:
-		e.Activity = activityBands[3]
+		e.Scope = scopeBands[2]
 	}
 	return e
 }
@@ -296,15 +301,38 @@ func (e autoEvidence) valid() bool {
 	}
 	return (slices.Contains(originBands, e.Origin) || worktreeLabel.MatchString(strings.TrimPrefix(e.Origin, "智能开发工具·"))) &&
 		slices.Contains(countBands, e.Files) && slices.Contains(modificationBands, e.Age) && slices.Contains(spaceBands, e.Share) &&
-		slices.Contains(activityBands, e.Activity) && slices.Contains(versionBands, e.Git) && slices.Contains(fileBands, e.FileType)
+		slices.Contains(scopeBands, e.Scope) && slices.Contains(versionBands, e.Git) && slices.Contains(fileBands, e.FileType)
 }
 
 // Only preserve an existing, locally verified recommendation. Age describes
 // the latest modification, never the last time a file was read.
 func (e autoEvidence) canRecommend() bool {
-	if !e.valid() || e.Activity != noOccupancy || !slices.Contains(modificationBands[3:], e.Age) ||
-		!slices.Contains(spaceBands[2:], e.Share) || e.Exclusive == "零" || e.Exclusive == "未确定" ||
-		(e.Recovery != rebuild && e.Recovery != downloadAgain) {
+	if !e.valid() || e.Scope != inScope || e.Age == modificationBands[0] ||
+		!slices.Contains(spaceBands[2:], e.Share) || e.Exclusive == "零" || e.Exclusive == "未确定" {
+		return false
+	}
+	old := slices.Contains(modificationBands[3:], e.Age)
+	// A compiler cache is continuously touched. Its latest write should
+	// not exclude the entire tool-generated cache from a reviewed cleanup.
+	if e.FileType == "目录" && e.Git == "" && e.Purpose == "编译器构建中间产物缓存" && e.Origin == "编译工具链" &&
+		(e.Exclusive == "1至10GB" || e.Exclusive == "至少10GB") {
+		return true
+	}
+	if e.FileType == "目录" && e.Git == "" && (e.Purpose == "软件包下载缓存" || e.Purpose == "图形渲染与着色器缓存" || e.Purpose == "应用代码编译缓存") {
+		return true
+	}
+	if !old {
+		return false
+	}
+	if (e.Git == versionBands[4] || e.Git == versionBands[5]) && (e.Batch == batchBands[1] || e.Batch == batchBands[2]) {
+		if e.FileType == "下载分片" && e.Purpose == "工作树下载分片" {
+			return true
+		}
+		if e.FileType == "标准格式安装包" && e.Purpose == "工作树安装包" {
+			return true
+		}
+	}
+	if e.Recovery != rebuild && e.Recovery != downloadAgain {
 		return false
 	}
 	switch e.FileType {

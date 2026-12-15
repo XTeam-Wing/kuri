@@ -110,7 +110,7 @@ func (a *app) analyzeTarget(ctx context.Context, q request) (any, error) {
 		root, rootErr := checkoutFor(a.home, item)
 		if rootErr != nil {
 			view.Warning += "无法确认项目根目录，请重新扫描。"
-		} else if err := a.checkActivity(ctx, item, root); err != nil {
+		} else if err := a.checkSession(ctx, item, root); err != nil {
 			view.Active = err.Error()
 		}
 	}

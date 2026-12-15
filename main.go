@@ -23,7 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 	"kuri/internal/changes"
 	"kuri/internal/desktop"
@@ -33,15 +32,14 @@ import (
 //go:embed web
 var assets embed.FS
 
-// Older snapshots do not include container resource attribution.
-const snapshotSchema = 7
+// Rescan older snapshots to remove legacy process-based exclusions.
+const snapshotSchema = 8
 
 type snapshot struct {
 	CloudError string        `json:"cloudError,omitempty"`
 	Schema     int           `json:"schema"`
 	Model      string        `json:"model"`
 	Analyzing  bool          `json:"analyzing"`
-	Complete   bool          `json:"activityComplete"`
 	Reused     int           `json:"reused"`
 	Duration   int64         `json:"durationMs"`
 	Items      []advice.Item `json:"items"`
@@ -52,6 +50,7 @@ type snapshot struct {
 	Docker     string        `json:"docker"`
 }
 type app struct {
+	forcePlan          *forcePlan
 	autoReview         *autoReview
 	autoMemo           map[autoEvidence]autoAssessment
 	autoModel          string
@@ -66,7 +65,6 @@ type app struct {
 	busy               bool
 	history            []receipt
 	move               func(string) (string, error)
-	loadUsage          func(context.Context, string) *activity.Snapshot
 	inspection         sync.Mutex
 	trees              map[string]*mapJob
 	reviewLock         sync.Mutex
@@ -82,7 +80,6 @@ type app struct {
 	dockerAt           time.Time
 	organizer          *organizer
 	tempRoots          func() []tempfiles.Root
-	tempUsage          func(context.Context, string, ...string) *activity.Snapshot
 }
 
 func randomID() string {
@@ -92,14 +89,17 @@ func randomID() string {
 }
 
 func newApp(ctx context.Context, home, store string) *app {
-	instance := &app{base: ctx, home: home, store: store, token: randomID(), items: map[string]advice.Item{}, move: desktop.Trash, loadUsage: activity.Load, trees: map[string]*mapJob{}}
+	instance := &app{base: ctx, home: home, store: store, token: randomID(), items: map[string]advice.Item{}, move: desktop.Trash, trees: map[string]*mapJob{}}
 	instance.tempRoots = tempfiles.Roots
-	instance.tempUsage = activity.LoadWithRoots
 	readLocal(filepath.Join(store, "last.json"), &instance.last)
 	if instance.last.Schema < 2 || instance.last.Schema > snapshotSchema {
 		instance.last = snapshot{}
 	}
 	for _, item := range instance.last.Items {
+		if instance.last.Schema != snapshotSchema {
+			item = annotate(item, time.Now())
+			item.ManualAllowed = advice.ManualAllowedAt(home, item)
+		}
 		item.AI = withoutEstimates(item.AI)
 		if !cloudMatches(item, item) {
 			clearSummary(&item)
@@ -159,6 +159,8 @@ func (instance *app) start() bool {
 	instance.last.Analyzing = false
 	instance.last.CloudError = ""
 	instance.generation++
+	instance.forcePlan = nil
+	instance.clearMaps()
 	instance.resetOrganizer()
 	instance.manual = nil
 	instance.pending = nil
@@ -206,7 +208,6 @@ func (instance *app) start() bool {
 		}
 		reused, err := instance.index.Refresh(ctx, instance.home, dirty, full, emit)
 		dock := <-status
-		use := instance.loadUsage(ctx, instance.home)
 		instance.mu.Lock()
 		defer instance.mu.Unlock()
 		if revision != instance.generation {
@@ -233,13 +234,8 @@ func (instance *app) start() bool {
 			if prev, ok := previous[id]; ok {
 				retainSpecificHint(&raw, prev)
 			}
-			item := annotate(raw, use, time.Now())
-			if advice.ManualAllowedAt(instance.home, item) {
-				item.Active = use.Reason(item.Path)
-				item.ManualAllowed = item.Active == ""
-			} else {
-				item.ManualAllowed = false
-			}
+			item := annotate(raw, time.Now())
+			item.ManualAllowed = advice.ManualAllowedAt(instance.home, item)
 			clearSummary(&item)
 			if prev, ok := previous[id]; ok && cloudMatches(prev, item) {
 				item.AI, item.Provider, item.Method, item.AICache = prev.AI, prev.Provider, prev.Method, prev.AICache
@@ -247,7 +243,6 @@ func (instance *app) start() bool {
 			instance.items[id] = item
 		}
 		instance.last.Schema = snapshotSchema
-		instance.last.Complete = use.Complete
 		instance.last.Reused = reused
 		instance.last.Duration = time.Since(created).Milliseconds()
 		instance.last.Finished = time.Now().Unix()
@@ -362,6 +357,13 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 		out, err = input.listModels(req.Context(), input.Key, cloudClient())
 	case "/api/provider/test":
 		err = instance.testProvider(req.Context(), input)
+	case "/api/force/plan":
+		out, err = instance.previewForce(req.Context(), input)
+	case "/api/force/delete":
+		out, err = instance.forceDelete(req.Context(), input)
+		if err == nil {
+			instance.start()
+		}
 	case "/api/auto/plan":
 		out, err = instance.prepareReview(req.Context())
 	case "/api/auto/assess":

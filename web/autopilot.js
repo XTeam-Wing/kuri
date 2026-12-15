@@ -15,7 +15,7 @@ window.kuriAuto=(()=>{
   // An explicit server recommendation is required. Logs and other work
   // products are never preselected, regardless of any AI description.
   if(r.selected!==true)return 'maybe';
-  if(r.kind==='artifact'&&r.tag!=='工具缓存')return 'maybe';
+  if(r.kind==='artifact'&&!['工具缓存','下载包','下载分片'].includes(r.tag))return 'maybe';
   if(r.kind==='temp'&&!['应用缓存','构建产物'].includes(r.tag))return 'maybe';
   return 'yes'
  }
@@ -91,10 +91,10 @@ window.kuriAuto=(()=>{
    phase==='moving'?'已删除 '+n(moved)+' 项 · 完成当前项后可停止':'审核并确认后才会永久删除';
   render('auMetric','<span>'+(ready?'已选项目 · 独占空间':headings[phase]||'自动清理')+'</span><strong>'+value+'</strong><span>'+note+'</span>');
   render('auSteps',steps.map((text,i)=>'<span class="'+(i<current?'past':i===current?'now':'')+'"><b>'+(i<current?ico('check'):i+1)+'</b>'+text+'</span>').join('<i></i>'));
-  const fallback=ready?'仅预选可重建的闲置缓存。需复核项由你勾选。':phase==='done'?'本次处理已结束。已删除的项目无法恢复。':phase==='error'?'本次分析未完成，请重新分析。':'正在核对目录与占用情况。';
+  const fallback=ready?'已选中推荐项，可调整清理范围。':phase==='done'?'本次处理已结束。已删除的项目无法恢复。':phase==='error'?'本次分析未完成，请重新分析。':'正在核对目录与文件身份。';
   render('auStatus','<span>'+esc(message||fallback)+'</span>'+(progress?'<progress aria-label="处理进度" '+(count>0?'max="'+Number(count)+'" value="'+Number(completed||0)+'"':'')+'></progress>':''));
   const modelNote=ai?'AI 已总结 '+n(ai)+' 项':'基础规则';
-  render('auActions',(progress?
+  render('auActions',(progress||plan.background&&ready?
    action('stop',phase==='moving'?'停止执行':phase==='scanning'?'停止扫描':'停止分析','','mini',locked):
    action('refresh','重新分析','refresh','mini',locked))+
    (!progress?'<button data-au="settings" class="link" title="启用自动分析后按批发送去标识的归类证据，可能产生费用">'+ico('settings')+'AI 服务设置</button>':'')+
@@ -107,14 +107,17 @@ window.kuriAuto=(()=>{
    '<button data-filter="'+k+'" aria-pressed="'+(tab===k)+'">'+labels[k]+' <span>'+n(counts[k])+'</span></button>').join(''));
   const manual=selectedRows().filter(r=>rank(r)==='maybe').length;
   paintShortcuts();
-  const notice='<span class="au-warning">'+ico('info')+'确认后永久删除，无法恢复</span>';
-  const pick=action('recommend','全选推荐','','link',!counts.yes||locked)+action('clear','清空选择','','link',!checked.size||locked);
+  const notice='<span class="au-warning">'+ico('info')+'确认后永久删除</span>';
+  const available=groups.flatMap(g=>g.items).filter(r=>rank(r)!=='hold');
+  const full=available.length>0&&available.every(r=>checked.has(r.id));
+  const pick=action('all',(full?'取消全选':'全选可清理项')+' · '+n(available.length),'','link au-select-all',!available.length||locked)+
+   (counts.yes?action('recommend','仅选推荐','','link',locked):'')+action('clear','清空选择','','link',!checked.size||locked);
   const selected='<span class="au-sel">已选 <b>'+n(checked.size)+'</b> 项'+(manual?' · 含 '+n(manual)+' 项需复核':'')+'</span>';
-  const toggleReview=tab==='maybe'&&groups.length?action('reviewAll','选择'+(filter?'匹配的':'全部')+'复核项','','link',locked):'';
+
   const note=plan.phase==='done'||plan.phase==='error'?'已删除的项目未经过废纸篓，无法恢复。':
    plan.phase==='moving'?'可停止后续操作，已经删除的项目无法恢复。':'此阶段只分析，不删除。确认后所选项目会永久删除，无法恢复。';
-  render('auFoot',ready?pick+toggleReview+notice+'<span class="spacer"></span>'+selected+'<span class="au-gain">'+size(total(selectedRows()))+'</span>'+
-   action('confirm','审核清单','next','gold',!checked.size||!plan.version||locked):
+  render('auFoot',ready?pick+notice+'<span class="spacer"></span>'+selected+'<span class="au-gain">'+size(total(selectedRows()))+'</span>'+
+   action('confirm','一键清理','wand','gold',!checked.size||!plan.version||plan.expired||locked):
     '<span class="au-sel">'+note+'</span>'+(plan.phase==='done'||plan.phase==='error'?'<span class="spacer"></span>'+action('log','清理记录','clock','link'):''))
  }
  // Only the server's individually reviewed worktree files qualify. Never
@@ -144,7 +147,7 @@ window.kuriAuto=(()=>{
    buttons.join('')+'<button data-au="paths" '+(!checked.size?'disabled':'')+'>查看已选路径'+ico('next')+'</button>':'')
  }
  function selector(g,i=-1){
-  if(g.bucket==='hold')return '<span class="au-guard" title="仅分析，不会删除">'+ico('guard')+'</span>';
+  if(g.bucket==='hold')return '<span class="au-guard" title="不自动勾选，可在详情核对操作">'+ico('info')+'</span>';
   if(!ready)return '';
   const list=i<0?g.items:[g.items[i]],count=list.filter(r=>checked.has(r.id)).length;
   return '<input class="au-tick" type="checkbox" aria-label="选择 '+esc(i<0?g.name:list[0].name)+'" data-group-index="'+g.index+'" data-entry="'+i+'" '+
@@ -226,7 +229,7 @@ window.kuriAuto=(()=>{
   choose(i<0?g.items:[g.items[i]],el.checked)
  }
  function confirmSelection(){
-  if(!ready||locked||!plan.version)return;
+  if(!ready||locked||!plan.version||plan.expired)return;
   const picks=selectedRows(),ids=picks.map(r=>r.id),version=plan.version;
   if(!ids.length||ids.length>max)return;
   const manual=picks.filter(r=>rank(r)==='maybe');
@@ -243,9 +246,9 @@ window.kuriAuto=(()=>{
    '<div class="summary"><div><span>已选项目</span><b>'+n(ids.length)+' 项</b></div><div><span>目录及文件占用</span><b>'+size(total(picks,'size'))+'</b></div><div><span>合计独占</span><b>'+size(total(picks))+'</b></div></div>'+
    '<strong>'+scope+'</strong>'+
    (manual.length?'<p class="confirmtext">含 '+n(manual.length)+' 项主动勾选的复核项，可能包含唯一的日志、压缩包或测试结果。请确认已另行备份。</p>':'')+
-   '<p>删除前会再次检查占用和变化，部分缓存可能重新生成。实际回收空间可能小于显示的独占量。</p>'+list+'</div>',[
+   '<p>删除前会核对文件身份与内容变化。已打开的文件可能需等程序关闭后才释放空间。</p>'+list+'</div>',[
    ['返回审核',closeDialog],['永久删除 '+n(ids.length)+' 项',async()=>{
-    if(locked||!ready||plan.version!==version||ids.length!==checked.size||ids.some(id=>!checked.has(id)))return feedback('清单已变化，请返回重新核对。');
+    if(locked||!ready||plan.expired||plan.version!==version||ids.length!==checked.size||ids.some(id=>!checked.has(id)))return feedback('清单已变化，请返回重新核对。');
     closeDialog();await act(()=>autoExecute(ids))
    },'mini au-delete','trash']
   ]);
@@ -281,7 +284,11 @@ window.kuriAuto=(()=>{
    paintList();return
   }
   switch(button.dataset.au){
-   case 'recommend':return choose(all.filter(r=>rank(r)==='yes'),true);
+   case 'all':{
+    const available=groups.flatMap(g=>g.items).filter(r=>rank(r)!=='hold');
+    return choose(available,!available.every(r=>checked.has(r.id)))
+   }
+   case 'recommend':checked.clear();return choose(all.filter(r=>rank(r)==='yes'),true);
    case 'clear':return choose(all,false);
    case 'paths':
     tab='picked';filter='';$('auSearch').value='';shown=chunk;
@@ -294,7 +301,7 @@ window.kuriAuto=(()=>{
    case 'stop':return act(()=>autoStop());
    case 'settings':return settings();
    case 'log':return switchPage('log');
-   case 'reviewAll':if(tab==='maybe')choose(groups.flatMap(g=>g.items),true);return
+
   }
  }
  function update(state){

@@ -110,7 +110,9 @@ func (a *app) organize(refresh bool) organizeState {
 		return organizeState{Scanning: true, Groups: []groupSummary{}}
 	}
 	if o := a.organizer; o != nil {
-		if o.state.Scanning || (!refresh && (time.Since(time.Unix(o.state.Finished, 0)) < 10*time.Minute || a.autoPlan != nil && a.autoPlan.Expires > time.Now().Unix())) {
+		// A tab switch reads the same inventory until a rescan, explicit
+		// refresh or cleanup invalidates it. Move tickets expire independently.
+		if o.state.Scanning || !refresh {
 			view := o.state
 			view.Groups = slices.Clone(view.Groups)
 			return view
@@ -122,14 +124,6 @@ func (a *app) organize(refresh bool) organizeState {
 	a.organizer = o
 	go a.collectGroups(ctx, o, a.list())
 	return o.state
-}
-
-func rootPaths(roots []tempfiles.Root) []string {
-	var paths []string
-	for _, r := range roots {
-		paths = append(paths, r.Path)
-	}
-	return paths
 }
 
 func (a *app) collectGroups(ctx context.Context, o *organizer, items []advice.Item) {
@@ -144,10 +138,9 @@ func (a *app) collectGroups(ctx context.Context, o *organizer, items []advice.It
 	if ctx.Err() != nil {
 		return
 	}
-	usage := a.tempUsage(ctx, a.home, rootPaths(roots)...)
 	groups := make(map[string]*organization)
-	codeGroups(groups, dirs, items, usage)
-	tempGroups(groups, roots, entries, usage)
+	codeGroups(groups, dirs, items)
+	tempGroups(groups, roots, entries)
 	view := organizeState{Finished: time.Now().Unix(), Groups: []groupSummary{}}
 	var warnings []string
 	if codeErr != nil {
@@ -155,9 +148,6 @@ func (a *app) collectGroups(ctx context.Context, o *organizer, items []advice.It
 	}
 	if tempErr != nil || len(roots) < 2 {
 		warnings = append(warnings, "部分临时目录无法核对。")
-	}
-	if usage == nil || !usage.Complete {
-		warnings = append(warnings, "占用检查不完整，已暂停移动。")
 	}
 	view.Error = strings.Join(warnings, "")
 	index := map[string]*organization{}
@@ -375,19 +365,6 @@ func (a *app) moveTemp(ctx context.Context, q request, manual bool) (outcome, er
 			break
 		}
 		name := filepath.Base(e.Path)
-		if err = check(ctx, roots, e); err != nil || !sameTemp(e) {
-			result.Failed = append(result.Failed, name+" · 内容、归属或位置有变化，已跳过。")
-			continue
-		}
-		usage := a.tempUsage(ctx, a.home, rootPaths(roots)...)
-		if usage == nil || !usage.Complete {
-			result.Failed = append(result.Failed, fmt.Sprintf("占用检查未完成，已停止处理剩余 %d 项。", len(selected)-n))
-			break
-		}
-		if why := usage.Reason(e.Path); why != "" {
-			result.Failed = append(result.Failed, name+" · "+why)
-			continue
-		}
 		if err = check(ctx, roots, e); err != nil || !sameTemp(e) || ctx.Err() != nil {
 			result.Failed = append(result.Failed, name+" · 内容、归属或位置有变化，已跳过。")
 			continue

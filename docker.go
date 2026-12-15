@@ -43,7 +43,7 @@ func (instance *app) dockerRefresh(ctx context.Context) error {
 		return nil
 	}
 	for n, row := range items {
-		item := annotate(row, nil, time.Now())
+		item := annotate(row, time.Now())
 		if prev, ok := instance.items[item.ID]; ok && cloudMatches(prev, item) {
 			item.AI, item.Provider, item.Method, item.AICache = prev.AI, prev.Provider, prev.Method, prev.AICache
 		}

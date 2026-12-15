@@ -207,7 +207,13 @@ func dockerEvidence(ctx context.Context, home string, item advice.Item) (advice.
 func (d *dockerUsage) fillVolumeMetadata(ctx context.Context, socket string, started time.Time) {
 	wanted := make(map[string]int)
 	for i, v := range d.Volumes {
-		if !validVolumeName(v.Name) || v.UsageData == nil || v.UsageData.Size < 128<<20 {
+		if !validVolumeName(v.Name) || v.UsageData == nil || v.UsageData.Size <= 0 {
+			continue
+		}
+		// Small project volumes are individual review targets, too. A
+		// Compose-style separator only triggers metadata lookup; it grants
+		// no ownership, eligibility, or removal permission on its own.
+		if v.UsageData.Size < 128<<20 && v.project() == "" && v.logical() == "" && v.kind() == "" && !strings.Contains(v.Name, "_") {
 			continue
 		}
 		if v.CreatedAt == "" || v.project() == "" && v.logical() == "" {

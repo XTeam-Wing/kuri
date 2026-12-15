@@ -7,12 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 	"kuri/internal/tempfiles"
 )
 
-func codeGroups(groups map[string]*organization, entries []advice.WorkspaceEntry, items []advice.Item, use *activity.Snapshot) {
+func codeGroups(groups map[string]*organization, entries []advice.WorkspaceEntry, items []advice.Item) {
 	byID := map[string]advice.Item{}
 	for _, item := range items {
 		byID[item.ID] = item
@@ -32,24 +31,20 @@ func codeGroups(groups map[string]*organization, entries []advice.WorkspaceEntry
 		}
 		m := member{ID: randomID(), Path: e.Path, Name: filepath.Base(e.Path), Kind: e.Type, Branch: e.Branch,
 			Purpose: e.Purpose, Head: e.Head, Modified: e.Modified, Size: e.Size, Private: e.Private, Main: e.Main, Dirty: e.Dirty, Reason: e.Source}
-		status := use.Reason(e.Path)
 		if item, ok := byID[e.ID]; ok && e.ID != "" && e.Registered && item.Path == e.Path && item.Group == "worktree" {
 			m.TreeID = e.ID
-			if item.Active != "" {
-				status = item.Active
-			}
-			m.Eligible = status == "" && item.TreeCheck == "ready" && item.Risk == "review" && eligible(item)
+			m.Eligible = item.TreeCheck == "ready" && item.Risk == "review" && eligible(item)
 			if item.Ignored > 0 {
 				g.Ignored++
 			}
-			if status == "" && canReviewArtifacts(item) {
+			if canReviewArtifacts(item) {
 				m.ArtifactBytes = item.ArtifactBytes
 			}
 			m.Reason += "。" + item.Reason
-		}
-		if status != "" {
-			m.Active = use != nil && use.Complete
-			m.Reason += " " + status
+			if item.Active != "" {
+				m.Active = true
+				m.Reason += " " + item.Active
+			}
 		}
 		g.add(m)
 	}
@@ -72,7 +67,7 @@ func tempFamily(path string) string {
 	return name
 }
 
-func tempGroups(groups map[string]*organization, roots []tempfiles.Root, entries []tempfiles.Entry, use *activity.Snapshot) {
+func tempGroups(groups map[string]*organization, roots []tempfiles.Root, entries []tempfiles.Entry) {
 	labels := map[string]string{}
 	for _, r := range roots {
 		labels[r.Path] = r.Label
@@ -114,12 +109,6 @@ func tempGroups(groups map[string]*organization, roots []tempfiles.Root, entries
 		if e.Caution != "" {
 			reason = e.Caution
 		}
-		why := use.Reason(e.Path)
-		if why != "" {
-			e.Eligible = false
-			e.Manual = false
-			reason = why
-		}
 		// Only an actually empty, fully inspected, temporary directory
 		// qualifies for the count, even when it is too recent to move.
 		if e.Empty {
@@ -127,7 +116,7 @@ func tempGroups(groups map[string]*organization, roots []tempfiles.Root, entries
 		}
 		g.temp[e.ID] = e
 		g.add(member{ID: e.ID, Path: e.Path, Name: filepath.Base(e.Path), Kind: kind, Reason: reason, Purpose: e.Purpose, Warning: e.Caution, Manual: e.Manual,
-			Size: e.Size, Private: e.Private, Modified: e.Modified, Eligible: e.Eligible, Active: why != "" && use != nil && use.Complete})
+			Size: e.Size, Private: e.Private, Modified: e.Modified, Eligible: e.Eligible})
 	}
 }
 

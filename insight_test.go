@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 	"kuri/internal/contextinfo"
 )
@@ -15,10 +14,9 @@ import (
 func TestRecommendationBands(t *testing.T) {
 	now := time.Now()
 	item := advice.Item{Private: 2e9, Size: 3e9, Action: "trash", Group: "cache", Name: "Go 构建缓存", Risk: "review", Modified: now.Unix()}
-	status := &activity.Snapshot{Complete: true}
 	check := func(expected string) {
 		t.Helper()
-		if got := annotate(item, status, now); got.Profile != expected || got.Purpose == "" || got.Impact == "" {
+		if got := annotate(item, now); got.Profile != expected || got.Purpose == "" || got.Impact == "" {
 			t.Fatalf("profile %q want %q", got.Profile, expected)
 		}
 	}
@@ -38,9 +36,7 @@ func TestRecommendationBands(t *testing.T) {
 	item.Context = contextinfo.Context{LastActive: now.Unix()}
 	check("blocked")
 	item.Context = contextinfo.Context{}
-	status.Complete = false
-	check("blocked")
-	status.Complete = true
+	check("deep")
 	item.Group = "worktree"
 	item.Action = "reveal"
 	check("manual")
@@ -75,7 +71,7 @@ func TestTaskHintRetainedOnlyForUnchangedCheckout(t *testing.T) {
 }
 func TestBriefAndModelBoundary(t *testing.T) {
 	item := advice.Item{Name: "sensitive-name", Group: "worktree", Context: contextinfo.Context{Purpose: "未能确认任务用途"}, Branch: "private-branch", Path: "/private/repo", Risk: "keep", Action: "reveal"}
-	item = annotate(item, nil, time.Now())
+	item = annotate(item, time.Now())
 	brief := anonymize(item).Purpose
 	for _, forbidden := range []string{item.Name, item.Path, item.Branch} {
 		if strings.Contains(brief, forbidden) {
@@ -105,7 +101,7 @@ func TestCrossBranchProtectionInRecommendations(t *testing.T) {
 		{Group: "worktree", Path: root, Action: "reveal", Risk: "review", Branch: "feature/docs-preview", Context: task},
 		{Group: "deps", Path: filepath.Join(root, "node_modules"), Action: "trash", Risk: "review", Context: task},
 	} {
-		got := annotate(item, idleUsage(t.Context(), instance.home), now)
+		got := annotate(item, now)
 		if got.Profile != "blocked" || !strings.Contains(got.Active, "其他分支") || !strings.Contains(got.Active, "置顶") || !strings.Contains(got.Purpose, "文档预览") {
 			t.Fatalf("incorrect recommendation %+v", got)
 		}

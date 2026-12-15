@@ -4,7 +4,7 @@ window.kuriRecovery=(()=>{
  const labels={permanent:'已永久删除',present:'仍在废纸篓',restored:'已恢复',missing:'原条目已不在',changed:'同名项已变化',unknown:'未能核对'};
  const count=n=>n.toLocaleString('zh-CN');
  const icons={'开发依赖':'package','工作树':'git','工作树产物':'archive','临时文件':'folder','缓存与索引':'cache','模型':'package','安装与更新':'disk','日志':'terminal'};
- let rows=[],checking=false,requestAgain=false;
+ let rows=[],revision=0,checking=false,ready=false,locked=false;
 
  function mount(){
   if($('recoveryList'))return;
@@ -25,13 +25,13 @@ window.kuriRecovery=(()=>{
     <div id="recoveryList"></div>`;
   for(const id of ['recoveryFilter','recoveryType','recoverySort'])$(id).onchange=drawList;
   $('recoveryQuery').oninput=drawList;
-  $('recoveryCheck').onclick=check;
+  $('recoveryCheck').onclick=()=>check(true);
   $('recoveryList').onclick=async e=>{
    const btn=e.target.closest('[data-recovery]');
    if(!btn||btn.disabled)return;
    btn.disabled=true;
    try{await api('/api/reveal',{id:btn.dataset.recovery,confirm:'recovery'})}
-   catch(err){toast(err.message);check()}
+   catch(err){toast(err.message);check(true)}
    finally{btn.disabled=false}
   }
  }
@@ -66,6 +66,7 @@ window.kuriRecovery=(()=>{
    (!type||row.category===type)&&
    (!query||[row.path,row.name,row.category,short(row.path)].some(v=>v.toLowerCase().includes(query))));
   const present=selected.filter(row=>row.status==='present');
+  locked=!!(state.busy||state.scanning);
   selected.sort($('recoverySort').value==='time'?(a,b)=>b.when-a.when:(a,b)=>
     Number(b.status==='present')-Number(a.status==='present')||b.private-a.private||b.when-a.when);
   setText($('recoveryTotals'),count(selected.length)+' 条记录'+(present.length?'　·　已核实 '+count(present.length)+' 项　·　移入时独占 '+size(sum(present,'private')):''));
@@ -75,7 +76,7 @@ window.kuriRecovery=(()=>{
    const found=row.status==='present';
    const hint=found?'review':row.status==='restored'?'low':'keep';
    const action=found?'<button class="mini" data-recovery="'+esc(row.id)+'" aria-label="在访达中查看 '+esc(row.name)+'">'+ico('folder')+'访达</button>'+
-     '<button class="mini" data-restore="'+esc(row.id)+'" '+(state.busy||state.scanning?'disabled':'')+'>恢复</button>':'';
+     '<button class="mini" data-restore="'+esc(row.id)+'" '+(locked?'disabled':'')+'>恢复</button>':'';
    return '<div class="historyrow">'+appIcon(icons[row.category]||'archive')+
     '<div title="'+esc(row.path)+'"><b><bdi>'+esc(row.name)+'</bdi></b><small><bdi>'+esc(short(row.path))+'</bdi></small></div>'+
     '<div class="recoveryMeta">'+esc(row.category)+'<time>'+dateTime(row.when)+'</time></div>'+
@@ -85,19 +86,39 @@ window.kuriRecovery=(()=>{
   }).join('')||empty)
  }
 
- async function check(){
+ function invalidate(){
+  revision++;
+  ready=checking=false;
+  rows=[];
+  if(!$('recoveryList'))return;
+  render('recoveryMetrics','正在核对清理记录…');
+  render('recoveryList','');
+  setText($('recoveryTotals'),'');
+ }
+ async function check(force=false){
   if(page!=='log')return;
   mount();
-  if(checking){requestAgain=true;return}
+  if(checking)return;
+  if(ready&&!force){
+   // Reuse the rendered report, including the user's filters and position.
+   if(locked===!!(state.busy||state.scanning))return;
+   locked=!locked;
+   for(const button of $('recoveryList').querySelectorAll('[data-restore]')){
+    button.disabled=locked
+   }
+   return
+  }
   checking=true;
+  const version=revision;
   $('recoveryCheck').disabled=true;
-  const snapshot=state.history;
+  const snapshot=state.history||[];
   let report;
   try{report=await api('/api/recovery')}
   catch(error){report={entries:[],other:null,warning:error.message||'暂时无法核对废纸篓，请稍后重试。'}}
-  finally{checking=false;$('recoveryCheck').disabled=false}
-  if(page==='log')showReport(report,snapshot);
-  if(requestAgain){requestAgain=false;check()}
+  if(version!==revision)return;
+  checking=false;$('recoveryCheck').disabled=false;
+  showReport(report,snapshot);
+  ready=true
  }
- return {render:check}
+ return {render:()=>check(),invalidate}
 })();

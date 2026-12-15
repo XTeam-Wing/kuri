@@ -132,3 +132,7 @@
 #modalFoot .au-delete:hover{background:#da4144}
 #modalFoot .au-delete:focus-visible{outline:2px solid #ffb4af;outline-offset:3px}
 @media(max-width:1010px){.au-foot{gap:7px;font-size:12px}.au-foot .link{font-size:12px;padding-inline:4px}.au-foot .gold{padding-inline:12px}.au-warning{font-size:11.5px}}
+.au-foot .au-select-all:enabled{color:#ffc28b;font-weight:550}
+.au-foot .link{white-space:nowrap}
+.au-foot .au-warning{white-space:nowrap}
+@media(max-width:980px){.au-foot{gap:6px}.au-foot .au-warning svg{display:none}}

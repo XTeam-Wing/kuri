@@ -42,7 +42,7 @@ var staleManual = errors.New("目录或确认信息已变化，请重新核对�
 var modelFolder = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*--[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // Offer only independently identified ModelScope snapshots. Every alternative
-// keeps the parent fingerprint and process checks. The request can select a
+// keeps the parent fingerprint and filesystem checks. The request can select a
 // server-issued ticket, but cannot specify an arbitrary child to traverse.
 func modelOptions(ctx context.Context, home string, parent manualPermit) ([]manualPermit, error) {
 	if parent.Path != filepath.Join(home, ".cache/modelscope/models") {
@@ -93,23 +93,6 @@ func manualIdentity(item advice.Item) advice.Item {
 	return item
 }
 
-func (a *app) checkManualActivity(ctx context.Context, item advice.Item) error {
-	if a.loadUsage == nil {
-		return staleManual
-	}
-	usage := a.loadUsage(ctx, a.home)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if usage == nil || !usage.Complete {
-		return errors.New("无法确认目录是否空闲，请稍后重新扫描")
-	}
-	if msg := usage.Reason(item.Path); msg != "" {
-		return errors.New(msg + "请关闭相关应用或终端后重新扫描。")
-	}
-	return nil
-}
-
 func manualWarning(home string, item advice.Item) string {
 	switch {
 	case item.Path == filepath.Join(home, ".cache/modelscope/models"):
@@ -140,10 +123,7 @@ func (a *app) previewManual(ctx context.Context, id string) (*manualPermit, erro
 	revision := a.generation
 	a.mu.Unlock()
 	if !ok || id != item.ID || !advice.ManualAllowedAt(a.home, item) {
-		return nil, errors.New("此项无法单独移除，请先退出相关应用并重新扫描")
-	}
-	if err := a.checkManualActivity(ctx, item); err != nil {
-		return nil, err
+		return nil, errors.New("此项无法单独移除，请重新扫描")
 	}
 	stamp, err := advice.ManualFingerprint(ctx, a.home, item)
 	if err != nil {
@@ -206,15 +186,6 @@ func (a *app) moveManual(ctx context.Context, input request) error {
 	if stamp != p.stamp {
 		return staleManual
 	}
-	// Refresh the process snapshot after the potentially lengthy tree walk.
-	if err := a.checkManualActivity(ctx, p.item); err != nil {
-		return err
-	}
-	// A writer can modify a child and close it during the process probe
-	// without changing the parent directory's modification time.
-	if final, err := advice.ManualFingerprint(ctx, a.home, p.item); err != nil || final != p.stamp {
-		return staleManual
-	}
 	current, err := os.Lstat(p.Path)
 	if err != nil || !p.sameTarget(current) || !os.SameFile(current, before) ||
 		!current.ModTime().Equal(before.ModTime()) || !advice.ManualAllowedAt(a.home, p.item) ||
@@ -223,7 +194,7 @@ func (a *app) moveManual(ctx context.Context, input request) error {
 	}
 	dest, err := a.move(p.Path)
 	if err != nil {
-		return errors.New("未能移至废纸篓，请检查文件是否正被占用")
+		return errors.New("未能移至废纸篓，请核对路径和访问权限")
 	}
 	rec := receipt{
 		ID: randomID(), Name: p.Name, Path: p.Path, Destination: dest, Inode: p.inode,

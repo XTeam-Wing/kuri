@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 )
 
@@ -36,6 +35,11 @@ func manualRequest(p *manualPermit) request {
 
 func TestManualMoveRestore(t *testing.T) {
 	a, i := manualFixture(t)
+	open, err := os.Open(filepath.Join(i.Path, "payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
 	if _, err := a.trash(t.Context(), trashRequest(i)); err == nil {
 		t.Fatal("manual entry movable via batch")
 	}
@@ -110,7 +114,7 @@ func TestManualTicketFields(t *testing.T) {
 }
 
 func TestManualRevalidation(t *testing.T) {
-	for _, mode := range []string{"directory", "during activity", "write during activity", "git", "unknown activity", "cancel", "generation", "active", "contents"} {
+	for _, mode := range []string{"directory", "git", "cancel", "generation", "identity", "contents"} {
 		t.Run(mode, func(t *testing.T) {
 			a, i := manualFixture(t)
 			a.move = func(string) (string, error) {
@@ -123,45 +127,25 @@ func TestManualRevalidation(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			swap := func() {
+			switch mode {
+			case "directory":
 				if err := os.Rename(i.Path, i.Path+"-replaced"); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Mkdir(i.Path, 0700); err != nil {
 					t.Fatal(err)
 				}
-			}
-			switch mode {
-			case "directory":
-				swap()
-			case "during activity":
-				a.loadUsage = func(ctx context.Context, home string) *activity.Snapshot {
-					swap()
-					return idleUsage(ctx, home)
-				}
-			case "write during activity":
-				a.loadUsage = func(ctx context.Context, home string) *activity.Snapshot {
-					if err := os.WriteFile(filepath.Join(i.Path, "payload"), []byte(strings.Repeat("y", len(pnpmStore))), 0600); err != nil {
-						t.Fatal(err)
-					}
-					return idleUsage(ctx, home)
-				}
 			case "git":
 				if err := os.MkdirAll(filepath.Join(i.Path, "nested", ".git"), 0700); err != nil {
 					t.Fatal(err)
 				}
-			case "unknown activity":
-				a.loadUsage = func(context.Context, string) *activity.Snapshot { return &activity.Snapshot{} }
 			case "cancel":
 				cancel()
 			case "generation":
 				a.generation++
-			case "active":
-				i.Active = "仍在使用"
+			case "identity":
+				i.Inode++
 				a.items[i.ID] = i
-				if _, err := a.previewManual(t.Context(), i.ID); err == nil || !strings.Contains(err.Error(), "退出") {
-					t.Fatal("missing action guidance")
-				}
 			case "contents":
 				if err := os.WriteFile(filepath.Join(i.Path, "payload"), []byte(strings.Repeat("x", len(pnpmStore))), 0600); err != nil {
 					t.Fatal(err)

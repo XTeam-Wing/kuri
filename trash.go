@@ -70,6 +70,7 @@ func (instance *app) release() {
 	instance.busy = false
 	instance.manual = nil
 	instance.artifactRun = artifactProgress{}
+	instance.forcePlan = nil
 	instance.resetOrganizer()
 }
 
@@ -177,6 +178,7 @@ func (instance *app) restore(id string) error {
 		}
 		rec.Restored = time.Now().Unix()
 		instance.manual = nil
+		instance.forcePlan = nil
 		instance.resetOrganizer()
 		instance.pending = nil
 		instance.artifactPlan = nil

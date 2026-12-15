@@ -67,7 +67,7 @@ func (instance *app) previewArtifacts(ctx context.Context, id string) (*artifact
 	if err != nil || len(files) == 0 {
 		return nil, errors.New("没有仍符合条件的文件，请重新扫描")
 	}
-	if err = instance.checkActivity(ctx, tree, tree.Path); err != nil {
+	if err = instance.checkSession(ctx, tree, tree.Path); err != nil {
 		return nil, err
 	}
 	instance.mu.Lock()
@@ -128,7 +128,7 @@ func (instance *app) moveArtifacts(ctx context.Context, input request) (outcome,
 			out.Failed = append(out.Failed, fmt.Sprintf("已停止，剩余 %d 项未处理。", len(selected)-index))
 			break
 		}
-		if err = instance.checkActivity(ctx, tree, tree.Path); err != nil {
+		if err = instance.checkSession(ctx, tree, tree.Path); err != nil {
 			out.Failed = append(out.Failed, fmt.Sprintf("%s，已停止处理其余 %d 项。", err, len(selected)-index))
 			break
 		}

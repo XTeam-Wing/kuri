@@ -103,7 +103,7 @@ window.kuriProviders=(()=>{
    '</section>'+
    '<div class="pv-check"><button id="providerTest" class="mini" disabled>测试连接</button><span id="pvStatus" role="status" aria-live="polite"></span></div>'+
    '</section></div>'+
-   '<div class="pv-privacy">'+ico('guard')+'<span>分析只发送去标识的用途、文件类型、容量与时间区间、占用及版本状态等信息。自动模式下每次扫描可能产生多次计费请求。审核确认后才永久删除。</span></div>',[
+   '<div class="pv-privacy">'+ico('guard')+'<span>分析只发送去标识的用途、文件类型、容量与时间区间、审核范围及版本状态等信息。自动模式下每次扫描可能产生多次计费请求。审核确认后才永久删除。</span></div>',[
    [active||saved.provider?'清空配置，使用规则':'仅用基础规则',reset,'mini pv-reset'],
    ['仅手动调用',enable,'mini pv-batch'],
    ['启用并自动分析',enableAuto,'gold','spark']

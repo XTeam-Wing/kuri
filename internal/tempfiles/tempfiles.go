@@ -1,5 +1,5 @@
-// Package tempfiles inventories temporary directories. It never reads a data
-// fork, removes a file, or decides whether a process is actively using one.
+// Package tempfiles inventories temporary directories using filesystem
+// metadata. It never reads a data fork or removes a file.
 package tempfiles
 
 import (
@@ -303,9 +303,8 @@ func rootList(roots []Root) ([]string, error) {
 	return paths, nil
 }
 
-// Scan examines ordinary top-level entries for the current user. Only
-// Eligible entries may be included in estimates, after separate activity
-// checks. Paths come exclusively from the supplied trusted roots.
+// Scan examines ordinary top-level entries for the current user under the
+// supplied trusted roots. Only Eligible entries may be included in estimates.
 func Scan(ctx context.Context, roots []Root) ([]Entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

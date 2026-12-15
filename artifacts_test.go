@@ -1,14 +1,12 @@
 package main
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"kuri/internal/activity"
 	"kuri/internal/advice"
 )
 
@@ -42,7 +40,7 @@ func artifactApp(t *testing.T) (*app, advice.Item) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	tree = annotate(tree, idleUsage(t.Context(), a.home), time.Now())
+	tree = annotate(tree, time.Now())
 	if tree.Profile != "blocked" || tree.TreeCheck != "blocked" || tree.Untracked == 0 || tree.ArtifactCount != 2 || tree.ArtifactBytes == 0 {
 		t.Fatalf("invalid dirty tree %+v", tree)
 	}
@@ -145,17 +143,15 @@ func TestArtifactTicketAndFileChange(t *testing.T) {
 	}
 }
 
-func TestArtifactBatchRechecksActivity(t *testing.T) {
+func TestArtifactBatchRechecksPinnedSession(t *testing.T) {
 	a, tree := artifactApp(t)
 	p, req := artifactSelection(t, a, tree)
 	req.IDs = append(req.IDs, p.Files[1].ID)
-	calls := 0
-	a.loadUsage = func(ctx context.Context, home string) *activity.Snapshot {
-		calls++
-		if calls == 1 {
-			return idleUsage(ctx, home)
-		}
-		return &activity.Snapshot{}
+	move := a.move
+	a.move = func(src string) (string, error) {
+		dest, err := move(src)
+		setThread(t, a.home, tree.Path, 1, time.Now().Unix())
+		return dest, err
 	}
 	r, err := a.moveArtifacts(t.Context(), req)
 	if err != nil || r.Moved != 1 || len(r.Failed) != 1 || len(a.history) != 1 {

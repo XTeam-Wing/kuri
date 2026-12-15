@@ -22,7 +22,6 @@ const (
 func openTrashTestApp(t *testing.T, home string) *app {
 	t.Helper()
 	instance := newApp(t.Context(), home, filepath.Join(home, "test-store"))
-	instance.loadUsage = idleUsage
 	instance.move = func(src string) (string, error) {
 		if src != filepath.Join(home, goCache) && src != filepath.Join(home, npmCache) {
 			t.Fatalf("unexpected move request for %q", src)
@@ -55,9 +54,8 @@ func trashFixture(t *testing.T) (*app, map[string]advice.Item) {
 	}
 	instance := openTrashTestApp(t, home)
 	found := map[string]advice.Item{}
-	idle := idleUsage(t.Context(), home)
 	err = advice.Discover(t.Context(), home, func(item advice.Item) {
-		item = annotate(item, idle, time.Now())
+		item = annotate(item, time.Now())
 		rel, _ := filepath.Rel(home, item.Path)
 		instance.mu.Lock()
 		found[rel] = item

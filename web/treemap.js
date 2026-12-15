@@ -64,7 +64,10 @@
     return result;
   }
 
-  let page, observer, timer, generation = 0, active = false;
+  // Match the server's bounded, window-local map cache. Each directory owns
+  // its view state and at most one request, even across rapid tab switches.
+  const views = new Map();
+  let page, observer, timer, view, active = false;
   let snapshot, path = '', mode = 'map', error = '', menuPath = '';
   let history = [], crumbs = [], nodes = [], filtered = [], remainder = [], subset = null;
   let limit = 120;
@@ -228,10 +231,13 @@
     const total = snapshot?.total || 0;
     const n = snapshot?.completed || 0;
     const done = snapshot?.done || error;
-    const status = !done ? `<span class="tm-progress"><i style="width:${total ? 100 * n / total : 0}%"></i></span>统计中 ${n} / ${total}`
+    const status = view?.updating ? '正在更新 · 显示上次统计'
+      : !done ? `<span class="tm-progress"><i style="width:${total ? 100 * n / total : 0}%"></i></span>统计中 ${n} / ${total}`
       : error || snapshot.error ? '统计未完成'
       : `${count(filtered.length)} 项${total > nodes.length ? ' · 共 ' + count(total) + ' 项，仅列最大项' : ''}${r.errors ? ' · ' + count(r.errors) + ' 项无法读取' : ''}`;
-    $('.tm-footer').innerHTML = `<span>${status}</span>
+    const stamp = snapshot?.finished && !view?.updating && !snapshot.error
+      ? ' · 缓存于 ' + new Date(snapshot.finished * 1000).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+    $('.tm-footer').innerHTML = `<span>${status}${stamp}</span>
       ${subset ? '<button data-act="reset">返回全部项目</button>' : ''}
       ${remainder.length ? `<button data-act="remainder">查看其余 ${count(remainder.length)} 项</button>` : ''}
       <span class="tm-tip">${nodes.some(isPrivate) ? '按需目录点开后统计' : '文件夹可下钻，文件在访达中显示'}</span>`;
@@ -298,50 +304,91 @@
     }
   }
 
+  function savePosition() {
+    if (!view) return;
+    Object.assign(view, { mode, limit, subset, query: $('input').value, scroll: $('.tm-rows').scrollTop });
+  }
+
+  async function poll(entry, refresh = false) {
+    if (entry.pending || !active || view !== entry) return;
+    entry.pending = true;
+    try {
+      const state = await window.api('/api/map', { path: entry.path, ...(refresh ? { confirm: 'refresh' } : {}) });
+      if (views.get(entry.path) !== entry) return;
+      if (state.done || !entry.updating) entry.data = state;
+      if (state.done) entry.updating = false;
+      if (!active || view !== entry) return;
+      snapshot = entry.data;
+      render();
+      if (!state.done) timer = setTimeout(() => poll(entry), 1000);
+    } catch (err) {
+      entry.data = null;
+      entry.updating = false;
+      if (!active || view !== entry) return;
+      error = err.message || '无法统计此目录';
+      snapshot = null;
+      render();
+    } finally {
+      entry.pending = false;
+    }
+  }
+
   function load(target, refresh = false, remember = true) {
     clearTimeout(timer);
-    const id = ++generation;
+    if (active) savePosition();
     if (target !== path) {
       if (path && remember) history.push(path);
       if (history.length > 100) history.shift();
       path = target;
-      $('input').value = '';
-      limit = 120;
-      subset = null;
-      snapshot = null;
     }
+    const saved = views.get(path);
+    if (refresh && saved?.pending) return;
+    view = saved || { path, mode, limit: 120, subset: null, query: '', scroll: 0 };
+    views.delete(path);
+    views.set(path, view);
+    if (views.size > 16) views.delete(views.keys().next().value);
+    const cached = !refresh && !view.updating && view.data?.done && !view.data.error;
+    if (!cached && view.data?.done) {
+      view.updating = !view.data.error;
+      view.subset = null;
+    }
+    mode = view.mode;
+    limit = view.limit;
+    subset = view.subset;
+    $('input').value = view.query;
     error = '';
-    render(!snapshot);
-    async function poll(force) {
-      try {
-        const state = await window.api('/api/map', { path, ...(force ? { confirm: 'refresh' } : {}) });
-        if (!active || id !== generation) return;
-        snapshot = state;
-        render();
-        if (!state.done) timer = setTimeout(() => poll(false), 1000);
-      } catch (err) {
-        if (!active || id !== generation) return;
-        error = err.message || '无法统计此目录';
-        snapshot = null;
-        render();
-      }
+    if (cached && snapshot === view.data) {
+      summary();
+      footer();
+    } else {
+      snapshot = view.data;
+      render(true);
     }
-    poll(refresh);
+    $('.tm-rows').scrollTop = view.scroll;
+    if (!cached) poll(view, refresh);
   }
 
   window.kuriMap = {
     open(target) {
       if (!page) mount();
+      if (active && (!target || target === path)) return;
       active = true;
       observer.observe($('.tm-chart'));
       load(target || path || window.userHome());
     },
     close() {
+      if (active) savePosition();
       active = false;
-      generation++;
+      view = null;
       clearTimeout(timer);
       observer?.disconnect();
       if (page) hideMenu();
+    },
+    invalidate() {
+      clearTimeout(timer);
+      views.clear();
+      view = null;
+      if (active) load(path);
     },
   };
 })();
