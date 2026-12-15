@@ -56,6 +56,7 @@ type autoPlan struct {
 	Warning  string          `json:"warning"`
 	revision int
 	sources  map[string]autoSource
+	blocked  map[string]string
 }
 
 // A source holds the original metadata, including the private artifact
@@ -174,7 +175,7 @@ func (a *app) previewAuto(ctx context.Context) (*autoPlan, error) {
 	}
 	marker := &autoPlan{Expires: time.Now().Add(autoLifetime).Unix()}
 	a.autoPlan = marker
-	p := &autoPlan{revision: a.generation}
+	p := &autoPlan{revision: a.generation, blocked: map[string]string{}}
 	var items []advice.Item
 	for id, i := range a.items {
 		if i.ID == id && (autoCache(i) || canReviewArtifacts(i)) {
@@ -207,7 +208,12 @@ func (a *app) previewAuto(ctx context.Context) (*autoPlan, error) {
 			if ctx.Err() != nil {
 				break
 			}
-			if usage.Reason(item.Path) != "" || item.Context.Protection(time.Now()) != "" {
+			why := usage.Reason(item.Path)
+			if why == "" {
+				why = item.Context.Protection(time.Now())
+			}
+			if why != "" {
+				p.blocked[item.ID] = why
 				p.Omitted++
 				continue
 			}

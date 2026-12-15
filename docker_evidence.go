@@ -200,3 +200,50 @@ func dockerEvidence(ctx context.Context, home string, item advice.Item) (advice.
 	}
 	return v.describe(item, v.checkReferences(child, socket)), previous
 }
+
+// Some engines omit CreatedAt and Compose labels in system/df. Use one
+// bounded, read-only lookup for the batch, preserving df sizes/references.
+// A replacement created since measurement must not inherit the old usage.
+func (d *dockerUsage) fillVolumeMetadata(ctx context.Context, socket string, started time.Time) {
+	wanted := make(map[string]int)
+	for i, v := range d.Volumes {
+		if !validVolumeName(v.Name) || v.UsageData == nil || v.UsageData.Size < 128<<20 {
+			continue
+		}
+		if v.CreatedAt == "" || v.project() == "" && v.logical() == "" {
+			wanted[v.Name] = i
+		}
+	}
+	if len(wanted) == 0 {
+		return
+	}
+	child, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var list struct{ Volumes []dockerVolume }
+	if dockerRead(child, socket, "volumes", 8<<20, &list) != nil {
+		return
+	}
+	counts := map[string]int{}
+	for _, v := range list.Volumes {
+		counts[v.Name]++
+	}
+	for _, v := range list.Volumes {
+		index, ok := wanted[v.Name]
+		if !ok || counts[v.Name] != 1 {
+			continue
+		}
+		created, err := time.Parse(time.RFC3339, v.CreatedAt)
+		if err != nil || created.Unix() <= 0 || created.After(started) {
+			continue
+		}
+		dest := &d.Volumes[index]
+		if dest.CreatedAt != "" && dest.CreatedAt != v.CreatedAt ||
+			dest.project() != "" && dest.project() != v.project() ||
+			dest.logical() != "" && dest.logical() != v.logical() {
+			continue
+		}
+		dest.CreatedAt = v.CreatedAt
+		dest.Labels.Project = v.project()
+		dest.Labels.Volume = v.logical()
+	}
+}

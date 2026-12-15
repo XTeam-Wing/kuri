@@ -184,3 +184,46 @@ func TestDockerEvidenceFreshReferenceAfterScan(t *testing.T) {
 		t.Fatal("did not detect changed reference")
 	}
 }
+
+func TestDockerLargeVolumeMetadata(t *testing.T) {
+	var requests atomic.Int32
+	home := dockerFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != "GET" {
+			t.Error("write")
+		}
+		switch r.URL.Path {
+		case "/v1.44/system/df":
+			fmt.Fprint(w, `{"LayersSize":0,"Volumes":[
+    {"Name":"demo_buildkit-state","UsageData":{"Size":250000000,"RefCount":0}},
+    {"Name":"new_registry-data","UsageData":{"Size":150000000,"RefCount":0}},
+    {"Name":"conflict","Labels":{"com.docker.compose.project":"expected"},"UsageData":{"Size":160000000,"RefCount":1}}]}`)
+		case "/v1.44/volumes":
+			fmt.Fprint(w, `{"Volumes":[
+    {"Name":"demo_buildkit-state","CreatedAt":"2025-06-01T09:10:11Z","Labels":{"com.docker.compose.project":"example"},"UsageData":{"Size":4242,"RefCount":3}},
+    {"Name":"new_registry-data","CreatedAt":"2999-01-02T01:02:03Z"},
+    {"Name":"conflict","CreatedAt":"2025-01-09T00:00:00Z","Labels":{"com.docker.compose.project":"other"}}]}`)
+		default:
+			t.Error("unexpected endpoint")
+		}
+	})
+	var found int
+	dockerItems(t.Context(), home, func(i advice.Item) {
+		found++
+		switch i.Name {
+		case "未挂载卷 · demo_buildkit-state":
+			if i.Size != 250000000 || i.VolumeCreated <= 0 || i.Owner != "example" || !strings.Contains(i.Reason, "最后使用时间未知") {
+				t.Fatal("evidence or usage mismatch")
+			}
+		case "未挂载卷 · new_registry-data", "已引用卷 · conflict":
+			if i.VolumeCreated != 0 || i.Owner == "other" {
+				t.Fatal("merged conflicting identities")
+			}
+		default:
+			t.Fatal("unexpected volume")
+		}
+	})
+	if found != 3 || requests.Load() != 2 {
+		t.Fatal("expected a single metadata lookup")
+	}
+}

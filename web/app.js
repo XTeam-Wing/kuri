@@ -455,7 +455,7 @@ function detail(id,report=null,review=null){
  if(review){
   const snapshot=rowsByID.get(id);
   if(!snapshot||review.itemID!==id||review.kind!=='protected')return;
-  report={...snapshot,ai:review.ai||'',provider:review.provider||'rules',method:review.ai?'generated':'rules'};
+  report={...snapshot,reason:review.reason||snapshot.reason,ai:review.ai||'',provider:review.provider||'rules',method:review.ai?'generated':'rules'};
  }
  const item=report||rowsByID.get(id);if(!item)return;
  const engine=item.group==='docker'&&!item.path.endsWith('/data.img');

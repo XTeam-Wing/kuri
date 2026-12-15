@@ -115,11 +115,13 @@ func dockerItems(ctx context.Context, home string, emit func(advice.Item)) strin
 		if socket == "" {
 			continue
 		}
+		started := time.Now()
 		usage, err := dockerDF(ctx, socket)
 		if err != nil {
 			status = "无法读取本地引擎的空间统计"
 			continue
 		}
+		usage.fillVolumeMetadata(ctx, socket, started)
 		engine := "Docker"
 		if dir == ".kiri" {
 			engine = "Kiri"

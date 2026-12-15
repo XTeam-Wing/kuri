@@ -275,7 +275,10 @@ func (a *app) prepareReview(ctx context.Context) (*autoReview, error) {
 		return strings.Compare(l.ID, r.ID)
 	})
 	for _, item := range large {
-		if included[item.ID] || item.Size <= 0 || (item.Size < 100_000_000 && item.Group != "docker" && !item.ManualAllowed) {
+		if reason := p.blocked[item.ID]; reason != "" {
+			item.Active = reason
+		}
+		if included[item.ID] || item.Size <= 0 || (item.Size < 100_000_000 && item.Group != "docker" && !item.ManualAllowed && p.blocked[item.ID] == "") {
 			continue
 		}
 		v.add(readOnlyRow(item), item, anonymize(item), now)

@@ -357,3 +357,18 @@ func TestAutoConcurrentPreviews(t *testing.T) {
 		t.Fatalf("late preview replaced newer one: %v %v", earlier, err)
 	}
 }
+
+func TestAutoReviewShowsActivitySinceScan(t *testing.T) {
+	a, items := trashFixture(t)
+	a.loadUsage = func(context.Context, string) *activity.Snapshot { return &activity.Snapshot{} }
+	plan, err := a.prepareReview(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range plan.Rows {
+		if r.ItemID == items[goCache].ID && r.Kind == "protected" && !r.Selected && strings.Contains(r.Reason, "占用") {
+			return
+		}
+	}
+	t.Fatal("missing reason for a new activity restriction")
+}
