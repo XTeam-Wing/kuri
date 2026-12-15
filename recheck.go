@@ -62,6 +62,13 @@ func (instance *app) recheck(ctx context.Context, item advice.Item) error {
 	if err != nil {
 		return err
 	}
+	return instance.checkActivity(ctx, item, root)
+}
+
+func (instance *app) checkActivity(ctx context.Context, item advice.Item, root string) error {
+	if instance.loadUsage == nil {
+		return errors.New("无法检查进程占用，请重新扫描")
+	}
 	usage := instance.loadUsage(ctx, instance.home)
 	if err := ctx.Err(); err != nil {
 		return err
@@ -81,11 +88,8 @@ func (instance *app) recheck(ctx context.Context, item advice.Item) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if current.Pinned {
-		return errors.New("关联的 Codex 会话已置顶，已保护")
-	}
-	if current.LastActive > time.Now().Add(-72*time.Hour).Unix() {
-		return errors.New("关联的 Codex 会话近三天内有活动，已保护")
+	if reason := current.Protection(time.Now()); reason != "" {
+		return errors.New(reason)
 	}
 	// Main checkout dependencies may lack any prior context. Still check
 	// current protections above, and only compare history for indexed roots.

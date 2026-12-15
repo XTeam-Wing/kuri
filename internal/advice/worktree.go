@@ -62,6 +62,13 @@ func trashTree(home, path string) bool {
 // Check both directions of the link: the worktree's .git pointer and the
 // main checkout's registry must independently identify this exact directory.
 func registered(ctx context.Context, home, path string) (main, head string, err error) {
+	return registeredCheckout(ctx, home, path, nil)
+}
+
+// Whole-tree operations pass nil and reject nested registrations. A file
+// review must instead prune every registered descendant, including stale
+// registrations where the nested checkout's .git marker is already gone.
+func registeredCheckout(ctx context.Context, home, path string, excluded map[string]bool) (main, head string, err error) {
 	if !available(home, path) || !ordinary(filepath.Join(path, ".git")) {
 		return "", "", invalidTree
 	}
@@ -91,6 +98,7 @@ func registered(ctx context.Context, home, path string) (main, head string, err 
 		return "", "", invalidTree
 	}
 	found := false
+	prefix := strings.ToLower(path) + "/"
 	for _, row := range strings.Split(trees, "\x00\x00") {
 		fields := strings.Split(row, "\x00")
 		if fields[0] == "worktree "+path {
@@ -99,8 +107,11 @@ func registered(ctx context.Context, home, path string) (main, head string, err 
 			}
 			found = true
 		}
-		if strings.HasPrefix(fields[0], "worktree "+path+"/") {
-			return "", "", invalidTree
+		if root, ok := strings.CutPrefix(fields[0], "worktree "); ok && strings.HasPrefix(strings.ToLower(root), prefix) {
+			if excluded == nil || filepath.Clean(root) != root {
+				return "", "", invalidTree
+			}
+			excluded[strings.ToLower(root)] = true
 		}
 	}
 	if !found {
@@ -116,43 +127,57 @@ func registered(ctx context.Context, home, path string) (main, head string, err 
 		if row != "" && (!strings.HasPrefix(row, "H ") || strings.HasPrefix(row, "H 160000 ")) {
 			return "", "", invalidTree
 		}
+		if excluded != nil && row != "" {
+			// ls-files uses literal pathspecs. Read the existing NUL-delimited
+			// index once and compare the first path component ourselves.
+			_, name, ok := strings.Cut(row, "\t")
+			first, _, _ := strings.Cut(name, "/")
+			if !ok || strings.EqualFold(first, ".local") {
+				return "", "", invalidTree
+			}
+		}
 	}
 	return main, head, nil
 }
 
+func treeCandidate(home string, item Item) bool {
+	return validHome(home) && item.Group == "worktree" && item.Action == "reveal" && item.ID == id(item.Path) && knownTree(home, item.Path)
+}
+
 func inspectTree(ctx context.Context, home string, item Item) (TreeReview, string, error) {
-	var out TreeReview
 	if err := ctx.Err(); err != nil {
-		return out, "", err
+		return TreeReview{}, "", err
 	}
-	if !validHome(home) || item.Group != "worktree" || item.Action != "reveal" || item.ID != id(item.Path) || !knownTree(home, item.Path) {
-		return out, "", invalidTree
+	if !treeCandidate(home, item) {
+		return TreeReview{}, "", invalidTree
+	}
+	detail, err := scan.Tree(ctx, item.Path, 0)
+	if err != nil || !detail.Dir || detail.Size != item.Size || detail.Files != item.Files ||
+		detail.Modified != item.Modified || detail.Device != item.Device || detail.Inode != item.Inode {
+		return TreeReview{}, "", treeChanged
+	}
+	branch := item.Branch
+	review, main, err := assessTree(ctx, home, &item, detail)
+	if err == nil && item.Branch != branch {
+		return TreeReview{}, "", treeChanged
+	}
+	return review, main, err
+}
+
+func treeMetadata(ctx context.Context, home string, item Item) (TreeReview, string, error) {
+	if !treeCandidate(home, item) {
+		return TreeReview{}, "", invalidTree
 	}
 	main, head, err := registered(ctx, home, item.Path)
 	if err != nil {
-		return out, "", err
-	}
-	detail, err := scan.Tree(ctx, item.Path, 0)
-	if err != nil || detail.Errors != 0 || !detail.Dir || detail.Size != item.Size || detail.Modified != item.Modified {
-		return out, "", treeChanged
-	}
-	if age(detail.Modified) < 7 {
-		return out, "", errors.New("工作树最近七天内有变动，请保留")
-	}
-	branch := item.Branch
-	assess(ctx, &item)
-	if item.Risk != "review" {
-		return out, "", errors.New(item.Reason)
-	}
-	if item.Branch != branch {
-		return out, "", treeChanged
+		return TreeReview{}, "", err
 	}
 	// Use NUL records to keep spaces and punctuation in filenames intact.
 	ignored, err := git(ctx, item.Path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-t", "-z")
 	if err != nil {
-		return out, "", invalidTree
+		return TreeReview{}, "", invalidTree
 	}
-	out = TreeReview{Head: head, Ignored: []string{}}
+	out := TreeReview{Head: head, Ignored: []string{}}
 	for _, row := range strings.Split(ignored, "\x00") {
 		if row == "" {
 			continue
@@ -168,18 +193,15 @@ func inspectTree(ctx context.Context, home string, item Item) (TreeReview, strin
 			out.Ignored = append(out.Ignored, name)
 		}
 	}
-	return out, main, nil
+	out.Movable = reviewedIgnores(ctx, home, item.Path, out)
+	return out, main, ctx.Err()
 }
 
 // InspectTree samples ignored paths without reading their contents. A preview
 // alone does not imply that all ignored material is safe to move.
 func InspectTree(ctx context.Context, home string, item Item) (TreeReview, error) {
 	out, _, err := inspectTree(ctx, home, item)
-	if err != nil {
-		return TreeReview{}, err
-	}
-	out.Movable = reviewedIgnores(ctx, home, item.Path, out)
-	return out, ctx.Err()
+	return out, err
 }
 
 func reviewedIgnores(ctx context.Context, home, path string, review TreeReview) bool {
@@ -238,7 +260,7 @@ func MoveTree(ctx context.Context, home string, item Item, review TreeReview, de
 	if now.Head != review.Head || now.Count != review.Count || !slices.Equal(now.Ignored, review.Ignored) {
 		return treeChanged
 	}
-	if !review.Movable || !reviewedIgnores(ctx, home, item.Path, now) {
+	if !review.Movable || !now.Movable {
 		return errors.New("存在未能确认可重建的忽略项，或超过二十项，请在访达中人工检查")
 	}
 	for _, check := range finalCheck {

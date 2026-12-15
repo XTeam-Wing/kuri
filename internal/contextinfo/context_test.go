@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func makeDir(t *testing.T, path string) string {
@@ -76,6 +77,50 @@ func TestMetadataAvailability(t *testing.T) {
 	db(t, home, "state_2.sqlite", "CREATE TABLE threads(unrelated);")
 	if Load(t.Context(), home).MetadataOK() {
 		t.Fatal("invalid database schema should not pass")
+	}
+}
+
+func TestOtherBranchGuardsPhysicalTreeWithoutAttribution(t *testing.T) {
+	home := makeDir(t, t.TempDir())
+	tree := makeDir(t, filepath.Join(home, "checkout"))
+	for _, rel := range []string{"checkout/app", "checkout/nested/.git", "checkout-copy", "pinned"} {
+		makeDir(t, filepath.Join(home, rel))
+	}
+	if err := os.Symlink(tree, filepath.Join(home, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	db(t, home, "state_1.sqlite", `
+	CREATE TABLE threads(cwd,name,git_branch,updated_at,is_pinned);
+	INSERT INTO threads VALUES
+	('$HOME/alias/app','组件列表','refs/heads/old',1700000000,0),
+	('$HOME/checkout','后端部署','former',1600000000,0),
+	('$HOME/checkout/nested','测试验收','other',1700000001,1),
+	('$HOME/checkout-copy','测试验收','other',1700000001,1),
+	('$HOME/pinned','模型服务','other',1600000000,1);`)
+	index := Load(t.Context(), home)
+	now := time.Unix(1700000000, 0)
+	for _, branch := range []string{"feature/docs-preview", "分离 HEAD"} {
+		c := index.Lookup(t.Context(), tree, branch)
+		if c.Threads != 0 || c.LastActive != 0 || c.Pinned || strings.Contains(c.Source, "Codex") {
+			t.Fatalf("borrowed attribution %+v", c)
+		}
+		if branch == "feature/docs-preview" && c.Purpose != "文档预览" {
+			t.Fatalf("lost branch purpose %+v", c)
+		}
+		if msg := c.Protection(now.Add(72*time.Hour - time.Second)); !strings.Contains(msg, "其他分支") || !strings.Contains(msg, "近三天") {
+			t.Fatalf("recent thread not protected: %s", msg)
+		}
+		if c.Protection(now.Add(72*time.Hour)) != "" {
+			t.Fatal("stale, nested or adjacent checkout blocked")
+		}
+		data, err := json.Marshal(c)
+		if err != nil || strings.Contains(string(data), "1700000000") || strings.Contains(string(data), "other") {
+			t.Fatal("protection metadata leaked into JSON")
+		}
+	}
+	c := index.Lookup(t.Context(), filepath.Join(home, "pinned"), "new")
+	if c.Pinned || c.Threads != 0 || !strings.Contains(c.Protection(now), "置顶") {
+		t.Fatalf("other branch pin %+v", c)
 	}
 }
 

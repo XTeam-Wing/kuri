@@ -51,6 +51,7 @@ func (instance *app) previewTree(ctx context.Context, id string) (*treePermit, e
 		return nil, errors.New("扫描已更新，请重新核对")
 	}
 	instance.pending = permit
+	instance.artifactPlan = nil
 	return permit, nil
 }
 

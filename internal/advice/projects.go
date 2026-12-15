@@ -267,11 +267,20 @@ func inspect(ctx context.Context, home, path string, linked bool, lookup *contex
 		i := fromEntry(e, filepath.Base(path), "worktree", "git")
 		assign(&i)
 		i.Parts = composition(e)
-		assess(ctx, &i)
-		if e.Errors > 0 {
-			i.Score = 0
-			i.Risk = "keep"
-			i.Reason = "部分内容不可读，建议保留。"
+		assessTree(ctx, home, &i, e)
+		// Persist only the count and allocation. A review re-discovers the
+		// individual files and binds the selection to a short-lived ticket.
+		for _, child := range e.Children {
+			if child.Name != ".local" || !child.Dir || child.Size < 1_000_000 {
+				continue
+			}
+			if candidates, err := Artifacts(ctx, home, i); err == nil {
+				i.ArtifactCount = len(candidates)
+				for _, file := range candidates {
+					i.ArtifactBytes += file.Private
+				}
+			}
+			break
 		}
 		emit(i)
 		return
@@ -311,6 +320,7 @@ func inspect(ctx context.Context, home, path string, linked bool, lookup *contex
 
 func assess(ctx context.Context, i *Item) {
 	i.Risk = "keep"
+	i.Score, i.Changed, i.Untracked = 0, 0, 0
 	i.Reason = "无法完整核对 Git 状态，建议保留。"
 	branch, err := git(ctx, i.Path, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
@@ -369,5 +379,5 @@ func assess(ctx context.Context, i *Item) {
 	}
 	i.Risk = "review"
 	i.Score = rank(*i)
-	i.Reason = fmt.Sprintf("工作区干净，提交已包含在本地 %s，%d 天未修改。请人工核对忽略文件。", base, days)
+	i.Reason = fmt.Sprintf("工作区干净，提交已包含在本地 %s，%d 天未修改。", base, days)
 }

@@ -22,6 +22,29 @@ type Context struct {
 	Pinned     bool   `json:"pinned"`
 	Commit     string `json:"commit"`
 	Subject    string `json:"subject"`
+
+	// A branch switch changes attribution, not the physical files a thread
+	// might still need. Keep these guards out of JSON and task summaries.
+	otherPinned     bool
+	otherLastActive int64
+}
+
+// Protection is shared by display-time recommendations and live checks.
+// Only matching threads contribute to the public thread count and timestamps.
+func (c Context) Protection(now time.Time) string {
+	cutoff := now.Add(-72 * time.Hour).Unix()
+	switch {
+	case c.Pinned:
+		return "关联的 Codex 会话已置顶，已保护。"
+	case c.otherPinned:
+		return "同一工作目录下其他分支的 Codex 会话已置顶，已保护。"
+	case c.LastActive > 0 && c.LastActive > cutoff:
+		return "关联的 Codex 会话近三天内有活动，已保护。"
+	case c.otherLastActive > 0 && c.otherLastActive > cutoff:
+		return "同一工作目录下其他分支的 Codex 会话近三天内有活动，已保护。"
+	default:
+		return ""
+	}
 }
 
 type thread struct {
@@ -257,6 +280,8 @@ func (index *Index) Lookup(ctx context.Context, path, branch string) Context {
 			continue
 		}
 		if t.branch != "" && t.branch != "HEAD" && t.branch != branch {
+			out.otherPinned = out.otherPinned || t.pinned
+			out.otherLastActive = max(out.otherLastActive, t.updated)
 			continue
 		}
 		out.Threads++

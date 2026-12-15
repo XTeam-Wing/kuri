@@ -17,11 +17,15 @@
  <div class="topgrid">
   <div class="hero">
    <div class="sky"></div><div class="lights"><b></b><b></b><b></b><b></b><b></b></div>
-   <div class="caption">深度清理预计可释放 <button id="explain" aria-label="查看统计口径"><i data-icon="info"></i></button></div>
+   <div class="caption"><span id="metricTitle">深度清理预计可释放</span><button id="explain" aria-label="查看统计口径"><i data-icon="info"></i></button></div>
    <div class="big" id="reclaim">— <small>GB</small></div>
    <div id="sub">正在整理磁盘信息…</div>
-   <div class="profiles"><button class="gold" id="deep" disabled><i data-icon="wand"></i><span>预览深度方案</span></button>
+   <div class="profiles" id="ordinaryProfiles"><button class="gold" id="deep" disabled><i data-icon="wand"></i><span>预览深度方案</span></button>
    <button id="choose" disabled><span>稳妥方案</span></button></div>
+   <div class="profiles" id="treeProfiles" hidden>
+    <button class="gold" id="filterArtifacts" aria-pressed="false"><i data-icon="package"></i><span>可整理产物</span></button>
+    <button id="filterReady" aria-pressed="false"><i data-icon="git"></i><span>可核对整树</span></button>
+   </div>
    <div id="line" hidden></div>
   </div>
   <button id="storage" aria-label="打开空间地图">
@@ -42,10 +46,11 @@
    </div>
    <div id="dockerNote" hidden><span id="dockerSummary"></span><button id="retryDocker">刷新容器统计</button></div>
    <div id="contextBar" hidden></div>
-   <div class="cols headrow"><span></span><span>清理目标与用途</span><span>最近修改</span><span>清理建议</span><span>目录占用</span><span>独占空间</span><span></span></div>
+   <div class="cols headrow"><span></span><span id="targetHeading">清理目标与用途</span><span>最近修改</span><span id="riskHeading">清理建议</span><span>目录占用</span><span id="amountHeading">独占空间</span><span id="actionHeading"></span></div>
    <div id="rows"></div>
  </div>
  <footer>
+  <span id="treeFoot" hidden><i data-icon="guard"></i>工作树与产物单独核对，不加入普通清理清单。</span>
   <button class="pick" id="clear" disabled><i data-icon="minus"></i></button>
   <div class="selected">已选 <b id="picked">0</b> 项 <span class="divider"></span> 预计释放 <strong id="gains">0 B</strong></div>
   <span class="spacer"></span><button class="link" id="analysis">本机分析</button><button class="link" id="plan">查看清单</button>

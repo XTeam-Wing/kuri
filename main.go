@@ -63,6 +63,8 @@ type app struct {
 	trees              map[string]*mapJob
 	reviewLock         sync.Mutex
 	pending            *treePermit
+	artifactPlan       *artifactPlan
+	artifactRun        artifactProgress
 	dockerLock         sync.Mutex
 	aiRevision         int
 	aiStop             context.CancelFunc
@@ -80,7 +82,7 @@ func randomID() string {
 func newApp(ctx context.Context, home, store string) *app {
 	instance := &app{base: ctx, home: home, store: store, token: randomID(), items: map[string]advice.Item{}, move: desktop.Trash, loadUsage: activity.Load, trees: map[string]*mapJob{}}
 	readLocal(filepath.Join(store, "last.json"), &instance.last)
-	if instance.last.Schema != 2 {
+	if instance.last.Schema != 2 && instance.last.Schema != 3 {
 		instance.last = snapshot{}
 	}
 	for _, item := range instance.last.Items {
@@ -141,6 +143,7 @@ func (instance *app) start() bool {
 	instance.last.Analyzing = false
 	instance.generation++
 	instance.pending = nil
+	instance.artifactPlan = nil
 	revision := instance.generation
 	instance.last.Scanning = true
 	created := time.Now()
@@ -209,6 +212,9 @@ func (instance *app) start() bool {
 		}
 		instance.items = fresh
 		for id, raw := range fresh {
+			if prev, ok := previous[id]; ok {
+				retainSpecificHint(&raw, prev)
+			}
 			item := annotate(raw, use, time.Now())
 			item.AI, item.Provider, item.Method = "", "", ""
 			if prev, ok := previous[id]; ok && (cloudMatches(prev, item) || (prev.Provider != "minimax" && prev.Fingerprint == item.Fingerprint && prev.Method != "" && prev.AI != "" && acceptSentence(prev.AI, item))) {
@@ -216,7 +222,7 @@ func (instance *app) start() bool {
 			}
 			instance.items[id] = item
 		}
-		instance.last.Schema = 2
+		instance.last.Schema = 3
 		instance.last.Complete = use.Complete
 		instance.last.Reused = reused
 		instance.last.Duration = time.Since(created).Milliseconds()
@@ -330,6 +336,17 @@ func (instance *app) api(writer http.ResponseWriter, req *http.Request) {
 		out, err = instance.previewTree(req.Context(), input.ID)
 	case "/api/tree/move":
 		err = instance.archiveTree(req.Context(), input)
+	case "/api/artifacts/check":
+		out, err = instance.previewArtifacts(req.Context(), input.ID)
+	case "/api/artifacts/status", "/api/artifacts/stop":
+		out, err = instance.artifactProgress(input.Confirm, req.URL.Path == "/api/artifacts/stop")
+	case "/api/artifacts/move":
+		var result outcome
+		result, err = instance.moveArtifacts(req.Context(), input)
+		out = result
+		if result.Moved > 0 {
+			instance.start()
+		}
 	case "/api/review":
 		out, err = instance.review(req.Context(), input)
 	case "/api/summarize":
@@ -392,7 +409,7 @@ func main() {
 	defer server.Close()
 	go server.Serve(listener)
 	url := "http://" + address + "/#" + service.token
-	if service.last.Schema != 2 || time.Now().Unix()-service.last.Finished > 600 {
+	if service.last.Schema != 3 || time.Now().Unix()-service.last.Finished > 600 {
 		service.start()
 	} else {
 		service.mu.Lock()

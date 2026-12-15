@@ -110,11 +110,8 @@ func annotate(item advice.Item, activityState *activity.Snapshot, now time.Time)
 	item.Active = ""
 	if item.Action == "trash" || item.Group == "worktree" {
 		item.Active = activityState.Reason(item.Path)
-		if item.Context.Pinned {
-			item.Active = "关联的 Codex 会话已置顶，建议保留。"
-		}
-		if item.Context.LastActive > 0 && now.Unix()-item.Context.LastActive < 72*3600 {
-			item.Active = "关联的 Codex 会话在近三天内有活动，已保护。"
+		if reason := item.Context.Protection(now); reason != "" {
+			item.Active = reason
 		}
 	}
 	item.Profile = "manual"
@@ -131,6 +128,28 @@ func annotate(item advice.Item, activityState *activity.Snapshot, now time.Time)
 	}
 	item.Fingerprint = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{"v4", item.Group, modelBrief(item), item.Risk, item.Active, item.Context.Commit, item.Branch}, "\x00"))))
 	return item
+}
+
+// A vocabulary change may make a branch label less descriptive. Preserve the
+// local display hint for the same checkout only. Never carry over permissions,
+// thread activity, provider results or names from a different task.
+func retainSpecificHint(item *advice.Item, prev advice.Item) {
+	if item.Group != "worktree" || item.ID != prev.ID || item.Path != prev.Path || item.Inode == 0 ||
+		item.Inode != prev.Inode || item.Device != prev.Device || item.Branch != prev.Branch ||
+		item.Context.Commit == "" || item.Context.Commit != prev.Context.Commit ||
+		item.Context.Threads != prev.Context.Threads || item.Context.LastActive != prev.Context.LastActive {
+		return
+	}
+	old := prev.Context
+	if (old.Source != "Git 分支名推断" && old.Source != "之前的分支名推断") ||
+		old.Purpose == "" || old.Purpose == "用途待确认" || strings.HasPrefix(item.Context.Source, "Codex") ||
+		old.Purpose == item.Context.Purpose {
+		return
+	}
+	if item.Context.Purpose == "用途待确认" || item.Context.Source == "Git 最近提交参考" ||
+		(strings.Contains(item.Context.Source, "推断") && len(old.Purpose) > len(item.Context.Purpose)) {
+		item.Context.Purpose, item.Context.Source = old.Purpose, "之前的分支名推断"
+	}
 }
 
 func modelBrief(item advice.Item) string {

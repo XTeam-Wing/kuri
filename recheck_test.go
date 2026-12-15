@@ -26,11 +26,16 @@ func idleUsage(ctx context.Context, home string) *activity.Snapshot {
 
 func setThread(t *testing.T, home, root string, pinned int, last int64) {
 	t.Helper()
+	setThreadBranch(t, home, root, pinned, last, "")
+}
+
+func setThreadBranch(t *testing.T, home, root string, pinned int, last int64, branch string) {
+	t.Helper()
 	dir := filepath.Join(home, ".codex")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	sql := fmt.Sprintf("CREATE TABLE IF NOT EXISTS threads(cwd,updated_at,is_pinned,archived,git_branch); DELETE FROM threads; INSERT INTO threads VALUES('%s',%d,%d,0,'');", strings.ReplaceAll(root, "'", "''"), last, pinned)
+	sql := fmt.Sprintf("CREATE TABLE IF NOT EXISTS threads(cwd,updated_at,is_pinned,archived,git_branch); DELETE FROM threads; INSERT INTO threads VALUES('%s',%d,%d,0,'%s');", strings.ReplaceAll(root, "'", "''"), last, pinned, strings.ReplaceAll(branch, "'", "''"))
 	cmd := exec.Command("/usr/bin/sqlite3", "-init", "/dev/null", filepath.Join(dir, "state_1.sqlite"), sql)
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
@@ -119,6 +124,10 @@ func TestDependencyRechecksOwningCheckout(t *testing.T) {
 	if err := instance.recheck(t.Context(), item); err != nil {
 		t.Fatalf("sibling: %v", err)
 	}
+	setThreadBranch(t, instance.home, root, 1, before, "prior")
+	if err := instance.recheck(t.Context(), item); err == nil || !strings.Contains(err.Error(), "其他分支") {
+		t.Fatalf("another branch uses project dependencies: %v", err)
+	}
 	setThread(t, instance.home, root, 1, before)
 	if err := instance.recheck(t.Context(), item); err == nil || !strings.Contains(err.Error(), "置顶") {
 		t.Fatalf("pinned: %v", err)
@@ -145,7 +154,7 @@ func TestDependencyRechecksOwningCheckout(t *testing.T) {
 }
 
 func TestTreeRechecksAfterPreview(t *testing.T) {
-	for _, change := range []string{"pinned", "recent", "process", "cancelled"} {
+	for _, change := range []string{"pinned", "recent", "switched", "process", "cancelled"} {
 		t.Run(change, func(t *testing.T) {
 			instance, item := worktreeFixture(t)
 			permit, err := instance.previewTree(t.Context(), item.ID)
@@ -159,6 +168,8 @@ func TestTreeRechecksAfterPreview(t *testing.T) {
 				setThread(t, instance.home, item.Path, 1, time.Now().Add(-8*24*time.Hour).Unix())
 			case "recent":
 				setThread(t, instance.home, item.Path, 0, time.Now().Unix())
+			case "switched":
+				setThreadBranch(t, instance.home, item.Path, 0, time.Now().Unix(), "previous")
 			case "process":
 				instance.loadUsage = func(context.Context, string) *activity.Snapshot { return nil }
 			case "cancelled":

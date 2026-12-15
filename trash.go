@@ -25,6 +25,7 @@ type receipt struct {
 	Inode       uint64 `json:"inode"`
 	Restored    int64  `json:"restored"`
 	Worktree    bool   `json:"worktree,omitempty"`
+	Artifact    bool   `json:"artifact,omitempty"`
 }
 type outcome struct {
 	Moved  int      `json:"moved"`
@@ -54,6 +55,8 @@ func (instance *app) take(input request) ([]advice.Item, error) {
 		selection = append(selection, item)
 	}
 	instance.busy = true
+	instance.pending = nil
+	instance.artifactPlan = nil
 	return selection, nil
 }
 
@@ -63,6 +66,7 @@ func (instance *app) release() {
 	instance.mu.Lock()
 	defer instance.mu.Unlock()
 	instance.busy = false
+	instance.artifactRun = artifactProgress{}
 }
 
 func (instance *app) trash(ctx context.Context, input request) (outcome, error) {
@@ -148,7 +152,8 @@ func (instance *app) restore(id string) error {
 			return errors.New("废纸篓位置已变化")
 		}
 		current, err := os.Lstat(rec.Destination)
-		if err != nil || !current.IsDir() || current.Sys().(*syscall.Stat_t).Ino != rec.Inode {
+		if err != nil || (rec.Artifact && (!current.Mode().IsRegular() || rec.Worktree)) ||
+			(!rec.Artifact && !current.IsDir()) || current.Sys().(*syscall.Stat_t).Ino != rec.Inode {
 			return errors.New("废纸篓中的项目已变动或不可访问，请在访达中检查")
 		}
 		if _, err = os.Lstat(rec.Path); !errors.Is(err, os.ErrNotExist) {
@@ -163,6 +168,8 @@ func (instance *app) restore(id string) error {
 			return errors.New("无法安全恢复，请在访达中检查原位置与废纸篓")
 		}
 		rec.Restored = time.Now().Unix()
+		instance.pending = nil
+		instance.artifactPlan = nil
 		instance.watch.Reset()
 		instance.last.Finished = 0
 		instance.saveScan()
