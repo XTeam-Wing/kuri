@@ -1,0 +1,79 @@
+name: macOS
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Test and package Apple Silicon and Intel
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Check version before publishing
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw assets/Info.plist)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || {
+            echo "::error::Expected tag v$version to match Info.plist"
+            exit 1
+          }
+      - name: Run tests, race detector and syntax checks
+        run: make check
+      - name: Build and verify DMGs and ZIPs
+        run: make package-all
+      - name: Save macOS installers
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Kuri-macOS
+          path: |
+            dist/release/Kuri-macOS-arm64.dmg
+            dist/release/Kuri-macOS-arm64.zip
+            dist/release/Kuri-macOS-amd64.dmg
+            dist/release/Kuri-macOS-amd64.zip
+            dist/release/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish versioned macOS packages
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-26
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: Kuri-macOS
+          path: release
+      - name: Verify checksums and publish the tested packages
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shasum -a 256 -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "Kuri $GITHUB_REF_NAME" --generate-notes \
+            --notes 'macOS 13+ · Apple 芯片选 arm64，Intel 选 amd64。DMG 与 ZIP 内的应用相同。采用本地临时签名，未经 Apple 公证。' \
+            Kuri-macOS-{arm64,amd64}.{dmg,zip} SHA256SUMS

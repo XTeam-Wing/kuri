@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>栗子 Kuri</title>
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="treemap.css">
+<script defer src="icons.js"></script><script defer src="treemap.js"></script><script defer src="app.js"></script>
+</head>
+<body>
+<header id="header">
+  <div class="brand"><img src="icon.png" alt="">栗子<span>Kuri</span></div>
+  <nav aria-label="功能导航"><button data-page="home" class="active"><i data-icon="spark"></i>智能清理</button><button data-page="map"><i data-icon="map"></i>空间地图</button><button data-page="log"><i data-icon="clock"></i>清理记录</button></nav>
+  <div class="tools"><button id="scan"><i data-icon="refresh"></i><span>重新扫描</span></button><button id="settings" aria-label="偏好设置" title="偏好设置"><i data-icon="settings"></i></button></div>
+</header>
+<main>
+<section id="homePage">
+ <div class="topgrid">
+  <div class="hero">
+   <div class="sky"></div><div class="lights"><b></b><b></b><b></b><b></b><b></b></div>
+   <div class="caption">深度清理预计可释放 <button id="explain" aria-label="查看统计口径"><i data-icon="info"></i></button></div>
+   <div class="big" id="reclaim">— <small>GB</small></div>
+   <div id="sub">正在整理磁盘信息…</div>
+   <div class="profiles"><button class="gold" id="deep" disabled><i data-icon="wand"></i><span>预览深度方案</span></button>
+   <button id="choose" disabled><span>稳妥方案</span></button></div>
+   <div id="line" hidden></div>
+  </div>
+  <button id="storage" aria-label="打开空间地图">
+   <span class="disk-title"><i data-icon="disk"></i>Macintosh HD <i data-icon="diagonal"></i></span>
+   <span class="graph"><svg viewBox="0 0 224 124" id="gauge"></svg>
+     <span class="glabel"><strong id="percent">—</strong><small>已使用</small></span>
+   </span>
+   <span class="diskfoot"><span>可用 <b id="free">—</b></span><em></em><span>共 <b id="total">—</b></span></span>
+  </button>
+ </div>
+ <div class="listpanel">
+   <div class="filters">
+    <div id="groups"></div>
+    <div class="actions">
+     <label class="search"><i data-icon="search"></i><input id="query" aria-label="查找目录" autocomplete="off" placeholder="搜索项目"></label>
+     <label class="sort" title="排序方式"><i data-icon="sort"></i><span id="sortText">智能排序</span><i data-icon="down"></i><select id="sort" aria-label="排序"><option value="smart">智能排序</option><option value="size">占用最大</option><option value="gain">释放最多</option><option value="old">最久未更新</option></select></label>
+    </div>
+   </div>
+   <div id="dockerNote" hidden><span id="dockerSummary"></span><button id="retryDocker">刷新容器统计</button></div>
+   <div id="contextBar" hidden></div>
+   <div class="cols headrow"><span></span><span>清理目标与用途</span><span>最近修改</span><span>清理建议</span><span>目录占用</span><span>独占空间</span><span></span></div>
+   <div id="rows"></div>
+ </div>
+ <footer>
+  <button class="pick" id="clear" disabled><i data-icon="minus"></i></button>
+  <div class="selected">已选 <b id="picked">0</b> 项 <span class="divider"></span> 预计释放 <strong id="gains">0 B</strong></div>
+  <span class="spacer"></span><button class="link" id="analysis">本机分析</button><button class="link" id="plan">查看清单</button>
+  <button class="gold" id="clean" disabled><i data-icon="trash"></i>移到废纸篓</button>
+ </footer>
+</section>
+<section id="mapPage" hidden></section>
+<section id="logPage" hidden><div class="logtitle"><h1>清理记录</h1><p>项目留在废纸篓期间可尝试恢复。原位置已有内容时不会覆盖。</p></div><div id="history"></div></section>
+</main>
+<dialog id="modal"><div id="modalHead"><h2></h2><button id="closeModal" aria-label="关闭"><i data-icon="close"></i></button></div><div id="modalBody"></div><div id="modalFoot"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
